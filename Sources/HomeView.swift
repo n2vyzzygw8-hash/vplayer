@@ -72,6 +72,7 @@ struct HomeView: View {
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationBarHidden(true)
+            .onAppear { EPGStore.shared.load(items: store.activeItems) }
             .sheet(isPresented: $showImportURL) {
                 ImportURLView(onDone: { count, name in
                     flash("已导入 \(count) 个（\(name)）")
@@ -352,6 +353,13 @@ struct HomeView: View {
         .padding(.horizontal, 16)
     }
 
+    private func heroLabel(_ item: PlayItem) -> String {
+        if let program = EPGStore.shared.current(for: item) {
+            return "正在播 · \(program.title)"
+        }
+        return "继续播放"
+    }
+
     private func heroCard(_ item: PlayItem) -> some View {
         let tint = tintFor(item.group)
         let ratio = store.progress(for: item)
@@ -379,9 +387,10 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 4) {
                         Circle().fill(.white.opacity(0.92)).frame(width: 5, height: 5)
-                        Text("继续播放")
+                        Text(heroLabel(item))
                             .font(.system(size: 10))
                             .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
                     }
                     Spacer()
                     Text(item.title)
@@ -437,9 +446,12 @@ struct HomeView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 VStack(spacing: 5) {
-                    Image(systemName: iconFor(group.isEmpty ? item.group : group, title: item.title))
-                        .font(.system(size: 13, weight: .semibold))
+                    Text(LogoKit.badge(item.title))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(tint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 2)
                         .frame(width: 29, height: 29)
                         .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     Text(item.title)

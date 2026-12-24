@@ -90,9 +90,12 @@ struct ChannelTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(spacing: 5) {
-                Image(systemName: Theme.icon(item.group, item.title))
-                    .font(.system(size: 13, weight: .semibold))
+                Text(LogoKit.badge(item.title))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(tintColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 2)
                     .frame(width: 29, height: 29)
                     .background(tintColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 Text(item.title)
@@ -264,6 +267,7 @@ struct ChannelsView: View {
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationBarHidden(true)
+            .onAppear { EPGStore.shared.load(items: store.activeItems) }
             .fullScreenCover(item: $session) { s in
                 PlayerScreen(items: s.items, startIndex: s.start)
                     .environmentObject(store)
@@ -291,6 +295,8 @@ struct ProfileView: View {
     @EnvironmentObject private var store: AppStore
 
     @State private var showImportURL = false
+    @State private var showCheck = false
+    @StateObject private var checker = HealthChecker()
     @State private var toast = ""
     @State private var showToast = false
     @State private var toastToken = 0
@@ -301,6 +307,7 @@ struct ProfileView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 14) {
                         statsCard
+                        libraryCard
                         listsCard
                         actionsCard
                         aboutCard
@@ -329,6 +336,7 @@ struct ProfileView: View {
                     flash("已导入 \(count) 个（\(name)）")
                 })
             }
+            .sheet(isPresented: $showCheck) { checkSheet }
         }
     }
 
@@ -351,6 +359,95 @@ struct ProfileView: View {
             Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var libraryCard: some View {
+        VStack(spacing: 0) {
+            NavigationLink {
+                LibraryView(kind: .favorites)
+            } label: {
+                navRow("我的收藏", "star.fill", "\(store.favorites.count)")
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 48)
+
+            NavigationLink {
+                LibraryView(kind: .history)
+            } label: {
+                navRow("播放历史", "clock.fill", "\(store.history.count)")
+            }
+            .buttonStyle(.plain)
+        }
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func navRow(_ title: String, _ icon: String, _ value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            Text(title).font(.system(size: 15)).foregroundStyle(.primary)
+            Spacer()
+            Text(value).font(.system(size: 13)).foregroundStyle(.secondary)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.quaternary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+    }
+
+    private var checkSheet: some View {
+        VStack(spacing: 18) {
+            Text("频道体检")
+                .font(.headline)
+                .padding(.top, 24)
+
+            if checker.total > 0 {
+                ProgressView(value: checker.total == 0 ? 0 : Double(checker.finished) / Double(checker.total))
+                    .tint(.green)
+                    .padding(.horizontal, 28)
+            } else {
+                ProgressView().padding(.top, 4)
+            }
+
+            Text(checker.summary.isEmpty ? "准备中…" : checker.summary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+
+            if checker.badCount > 0 && !checker.running {
+                Text("连不上的频道已经在列表里标红，播放时会自动跳过")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
+
+            Spacer()
+
+            Button {
+                if checker.running {
+                    checker.cancel()
+                }
+                showCheck = false
+            } label: {
+                Text(checker.running ? "取消检测" : "关闭")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Color.primary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(Color(.systemBackground))
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .presentationDetents([.height(320)])
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 
     private var listsCard: some View {
@@ -418,6 +515,16 @@ struct ProfileView: View {
                 showImportURL = true
             }
             Divider().padding(.leading, 48)
+            row("频道体检（找失效台）", "waveform.path.ecg") {
+                showCheck = true
+                checker.run(items: store.activeItems, store: store)
+            }
+            Divider().padding(.leading, 48)
+            row("刷新节目单", "calendar.badge.clock") {
+                EPGStore.shared.load(items: store.activeItems, force: true)
+                flash("正在拉取节目单…")
+            }
+            Divider().padding(.leading, 48)
             row("恢复内置频道", "arrow.clockwise") {
                 let n = store.loadSeed()
                 flash(n > 0 ? "已恢复内置频道（\(n) 个）" : "内置频道读取失败")
@@ -456,11 +563,11 @@ struct ProfileView: View {
             HStack {
                 Text("影音播放").font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text("2.0")
+                Text("2.1")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
-            Text("内置 83 个直播频道 · 支持 m3u 片单导入 · 后台播放与进度记忆")
+            Text("内置 83 个直播频道 · 节目单 · 频道体检 · m3u 导入 · 后台播放")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }

@@ -229,7 +229,7 @@ final class AppStore: ObservableObject {
         var list = activeItems.filter { ($0.group.isEmpty ? "未分组" : $0.group) == group }
         if !query.isEmpty {
             list = list.filter {
-                $0.title.localizedCaseInsensitiveContains(query) || $0.url.localizedCaseInsensitiveContains(query)
+                SearchKit.matches($0, query)
             }
         }
         return list
@@ -238,7 +238,7 @@ final class AppStore: ObservableObject {
     func match(_ items: [PlayItem], query: String) -> [PlayItem] {
         if query.isEmpty { return items }
         return items.filter {
-            $0.title.localizedCaseInsensitiveContains(query) || $0.url.localizedCaseInsensitiveContains(query)
+            SearchKit.matches($0, query)
         }
     }
 

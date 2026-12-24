@@ -63,6 +63,7 @@ final class GestureState {
 final class PlayerModel: ObservableObject {
     let player: AVPlayer
     let title: String
+    var subtitle: String = ""
 
     @Published var isPlaying = false
     @Published var isBuffering = false
@@ -72,16 +73,23 @@ final class PlayerModel: ObservableObject {
     @Published var rate: Float = 1
     @Published var gravity: AVLayerVideoGravity = .resizeAspect
     @Published var failed = false
+    @Published var reconnecting = false
+
+    private static let rateKey = "vplayer.rate"
+    private var retries = 0
 
     private var timeObserver: Any?
     private var pip: AVPictureInPictureController?
     private var scrubbing = false
     private var boostRestore: Float?
 
-    init(url: URL, title: String) {
+    init(url: URL, title: String, subtitle: String = "") {
         self.title = title
+        self.subtitle = subtitle
         let asset = AVURLAsset(url: url)
         self.player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        let saved = UserDefaults.standard.float(forKey: PlayerModel.rateKey)
+        if saved >= 0.5 && saved <= 2 { rate = saved }
         configureAudio()
         observeTime()
         observeFailure()
@@ -95,6 +103,7 @@ final class PlayerModel: ObservableObject {
     // MARK: 控制
 
     func play(resumeAt: Double) {
+        retries = 0
         player.defaultRate = rate
         player.play()
         isPlaying = true
@@ -139,6 +148,7 @@ final class PlayerModel: ObservableObject {
 
     func setRate(_ value: Float) {
         rate = value
+        UserDefaults.standard.set(value, forKey: PlayerModel.rateKey)
         player.defaultRate = value
         if player.rate > 0 { player.rate = value }
         refreshNowPlaying()
@@ -162,6 +172,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func retry() {
+        retries = 0
+        reconnecting = false
         failed = false
         isBuffering = true
         seek(to: 0)
@@ -223,13 +235,34 @@ final class PlayerModel: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.failed = true
+            self?.handleFailure()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
             guard let self else { return }
             if self.player.currentItem?.status != .readyToPlay {
-                self.failed = true
+                self.handleFailure()
             }
+        }
+    }
+
+    /// 断流先自己重连 3 次，实在不行才报失败
+    private func handleFailure() {
+        guard !failed else { return }
+        if retries < 3 {
+            retries += 1
+            reconnecting = true
+            isBuffering = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                guard let self = self, self.reconnecting else { return }
+                self.reconnecting = false
+                self.failed = false
+                self.player.play()
+                self.player.rate = self.rate
+                self.isPlaying = true
+            }
+        } else {
+            reconnecting = false
+            failed = true
         }
     }
 
@@ -264,6 +297,7 @@ final class PlayerModel: ObservableObject {
     private func refreshNowPlaying() {
         var info: [String: Any] = [:]
         info[MPMediaItemPropertyTitle] = title
+        if !subtitle.isEmpty { info[MPMediaItemPropertyArtist] = subtitle }
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? NSNumber(value: rate) : NSNumber(value: 0)
         if duration > 1 {
             info[MPMediaItemPropertyPlaybackDuration] = NSNumber(value: duration)
@@ -376,7 +410,8 @@ struct PlayerCore: View {
         self.onNext = onNext
         self.onClose = onClose
         let url = URL(string: item.url) ?? URL(string: "https://127.0.0.1/")!
-        _model = StateObject(wrappedValue: PlayerModel(url: url, title: item.title))
+        let program = EPGStore.shared.current(for: item)?.title ?? ""
+        _model = StateObject(wrappedValue: PlayerModel(url: url, title: item.title, subtitle: program))
     }
 
     private let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -394,10 +429,17 @@ struct PlayerCore: View {
             if showControls { controls }
 
             if model.isBuffering && !model.failed {
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .tint(.white)
-                    .scaleEffect(1.5)
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(.white)
+                        .scaleEffect(1.5)
+                    if model.reconnecting {
+                        Text("信号中断，正在重连…")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                }
             }
 
             if model.failed { failureView }

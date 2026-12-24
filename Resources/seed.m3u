@@ -1,6 +1,4 @@
 #EXTM3U
-# 内置频道：公开直播源，随时可能失效（失效会在列表里打红标）
-
 #EXTINF:-1 group-title="央视/官方",CCTV+ 1
 https://cd-live-stream.news.cctvplus.com/live/smil:CHANNEL1.smil/playlist.m3u8
 #EXTINF:-1 group-title="央视/官方",CCTV+ 2
@@ -115,6 +113,26 @@ https://d1si3n1st4nkgb.cloudfront.net/10502/88886011/hls/master.m3u8?ads.xumo_ch
 https://dqi7ayt2o24fn.cloudfront.net/playlist.m3u8
 #EXTINF:-1 group-title="影视",西部电影台
 https://amg00711-zylo-amg00711c8-rakuten-uk-2686.playouts.now.amagi.tv/playlist/amg00711-zylofast-cinewestern-rakutenuk/playlist.m3u8
+#EXTINF:-1 group-title="电影剧场（国内源）",CCTV 风云剧场
+http://38.75.136.137:98/gslb/dsdqpub/fyjc.m3u8?auth=testpub
+#EXTINF:-1 group-title="电影剧场（国内源）",CCTV 第一剧场
+http://38.75.136.137:98/gslb/dsdqpub/dyjc.m3u8?auth=testpub
+#EXTINF:-1 group-title="电影剧场（国内源）",CHC 动作电影
+http://39.134.19.68/dbiptv.sn.chinamobile.com/PLTV/88888888/224/3221226465/index.m3u8
+#EXTINF:-1 group-title="电影剧场（国内源）",江苏影视
+http://223.110.243.134/PLTV/4/224/3221225937/index.m3u8
+#EXTINF:-1 group-title="电影剧场（国内源）",江西影视
+https://play-live-hls.jxtvcn.com.cn/live-city/tv_jxtv4.m3u8
+#EXTINF:-1 group-title="电影剧场（国内源）",吉林影视
+https://lsfb.avap.jilintv.cn/zqvk7vpj/channel/906341e6f19b4c4bacdc89941eb85d12/index.m3u8
+#EXTINF:-1 group-title="电影剧场（国内源）",哈尔滨影视
+http://livenew.bingchengxinwen.cn/yspd_sd/sd/live.m3u8
+#EXTINF:-1 group-title="电影剧场（国内源）",青岛 QTV-3
+http://119.166.53.110:85/tsfile/live/1002_1.m3u8?authid=0&key=txiptv&playlive=1
+#EXTINF:-1 group-title="电影剧场（国内源）",CND 电影频道
+http://live2.rxip.sc96655.com/live/zxs_4000.m3u8
+#EXTINF:-1 group-title="电影剧场（国内源）",CND 影视发现
+http://125.210.152.18:9090/live/FXZL_750.m3u8
 #EXTINF:-1 group-title="纪录",CCTV-9 纪录
 https://xykt-fix.github.io/Y77.m3u8
 #EXTINF:-1 group-title="纪录",CNA 自制
@@ -167,3 +185,9 @@ https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8
 https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8
 #EXTINF:-1 group-title="国际/测试",Mux 测试流
 https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 group-title="动漫（国内源）",金鹰卡通
+http://223.110.245.145/ott.js.chinamobile.com/PLTV/3/224/3221226303/index.m3u8
+#EXTINF:-1 group-title="动漫（国内源）",优漫卡通
+http://183.207.249.15/PLTV/4/224/3221225933/index.m3u8
+#EXTINF:-1 group-title="动漫（国内源）",江西少儿
+https://play-live-hls.jxtvcn.com.cn/live-city/tv_jxtv6.m3u8

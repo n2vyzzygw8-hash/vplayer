@@ -13,6 +13,9 @@ struct RootView: View {
             ChannelsView()
                 .tabItem { Label("频道", systemImage: "tv.fill") }
 
+            NavigationStack { WebPage() }
+                .tabItem { Label("网页", systemImage: "safari.fill") }
+
             ProfileView()
                 .tabItem { Label("我的", systemImage: "person.fill") }
         }
@@ -378,6 +381,15 @@ struct ProfileView: View {
                 navRow("播放历史", "clock.fill", "\(store.history.count)")
             }
             .buttonStyle(.plain)
+
+            Divider().padding(.leading, 48)
+
+            NavigationLink {
+                LocalVideoPage()
+            } label: {
+                navRow("本地视频", "film.stack", LocalVideoStore.shared.files.isEmpty ? "" : "\(LocalVideoStore.shared.files.count)")
+            }
+            .buttonStyle(.plain)
         }
         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -563,11 +575,11 @@ struct ProfileView: View {
             HStack {
                 Text("影音播放").font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text("2.1")
+                Text("2.2")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
-            Text("内置 83 个直播频道 · 节目单 · 频道体检 · m3u 导入 · 后台播放")
+            Text("\(store.activeItems.count) 个直播频道 · 节目单 · 网页追剧 · 本地片库 · 频道体检")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }

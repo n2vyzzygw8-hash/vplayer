@@ -193,10 +193,10 @@ struct HomeView: View {
                             }
                         }
                     }
-                    Button("恢复内置频道") {
+                    Button("恢复内置直播列表") {
                         let n = store.loadSeed()
                         selected = "全部"
-                        flash(n > 0 ? "已恢复内置频道（\(n) 个）" : "内置频道读取失败")
+                        flash(n > 0 ? "已恢复直播列表（\(n) 个频道）" : "列表读取失败")
                     }
                     if let act = store.activeList, !act.builtin {
                         Button("移除当前片单", role: .destructive) {

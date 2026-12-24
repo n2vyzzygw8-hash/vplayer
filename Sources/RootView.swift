@@ -537,9 +537,9 @@ struct ProfileView: View {
                 flash("正在拉取节目单…")
             }
             Divider().padding(.leading, 48)
-            row("恢复内置频道", "arrow.clockwise") {
+            row("恢复内置直播列表", "arrow.clockwise") {
                 let n = store.loadSeed()
-                flash(n > 0 ? "已恢复内置频道（\(n) 个）" : "内置频道读取失败")
+                flash(n > 0 ? "已恢复直播列表（\(n) 个频道）" : "列表读取失败")
             }
             Divider().padding(.leading, 48)
             row("清空播放历史", "clock.arrow.circlepath") {

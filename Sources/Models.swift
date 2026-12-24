@@ -111,11 +111,12 @@ final class AppStore: ObservableObject {
 
         if let idx = lists.firstIndex(where: { $0.builtin }) {
             var updated = lists[idx]
+            updated.name = "电视直播"
             updated.items = items
             lists[idx] = updated
             activeID = updated.id
         } else {
-            let builtin = SourceList(name: "内置频道", items: items, builtin: true)
+            let builtin = SourceList(name: "电视直播", items: items, builtin: true)
             lists.insert(builtin, at: 0)
             activeID = builtin.id
         }
@@ -124,12 +125,11 @@ final class AppStore: ObservableObject {
     }
 
     private func seedIfNeeded() {
-        let flag = "vplayer.seeded.v2"
+        // v3：内置列表整体替换为 zbds 直播 m3u（323 台），老版本用户也会覆盖旧内置频道
+        let flag = "vplayer.seeded.v3"
         guard !UserDefaults.standard.bool(forKey: flag) else { return }
         UserDefaults.standard.set(true, forKey: flag)
-        if lists.isEmpty {
-            _ = loadSeed()
-        }
+        _ = loadSeed()
     }
 
     // MARK: 历史

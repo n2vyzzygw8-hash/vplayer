@@ -16,8 +16,19 @@ struct SourceList: Codable, Identifiable, Hashable {
     var items: [PlayItem]
     var builtin: Bool = false
     var addedAt: Date = Date()
+    /// 导入时的列表地址（有它才能一键刷新）；文件/粘贴导入没有
+    var source: String? = nil
+    var updatedAt: Date? = nil
 
     var liveCount: Int { items.count }
+
+    /// 来源显示：域名，没有来源就写「本地」
+    var sourceLabel: String {
+        guard let s = source, let u = URL(string: s), let host = u.host else {
+            return source == nil ? "本地导入" : "已记录地址"
+        }
+        return host.replacingOccurrences(of: "www.", with: "")
+    }
 }
 
 struct StoreSnapshot: Codable {
@@ -78,8 +89,14 @@ final class AppStore: ObservableObject {
     }
 
     func addList(name: String, items: [PlayItem]) {
+        addList(name: name, items: items, source: nil)
+    }
+
+    /// 导入一份新片单；source 有值时记下来，之后可以一键刷新
+    func addList(name: String, items: [PlayItem], source: String?) {
         guard !items.isEmpty else { return }
-        var newList = SourceList(name: name, items: items)
+        var newList = SourceList(name: name, items: items, source: source)
+        newList.updatedAt = Date()
         if let old = lists.firstIndex(where: { $0.name == name && !$0.builtin }) {
             newList.id = lists[old].id
             lists[old] = newList
@@ -87,6 +104,30 @@ final class AppStore: ObservableObject {
             lists.append(newList)
         }
         activeID = newList.id
+        save()
+    }
+
+    /// 原地更新某份片单的频道（保留片单 id、收藏和历史）
+    func updateList(_ id: UUID, items: [PlayItem], name: String? = nil) {
+        guard let idx = lists.firstIndex(where: { $0.id == id }), !items.isEmpty else { return }
+        lists[idx].items = items
+        lists[idx].updatedAt = Date()
+        if let newName = name, !newName.isEmpty, !lists[idx].builtin {
+            lists[idx].name = newName
+        }
+        save()
+    }
+
+    func renameList(_ id: UUID, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = lists.firstIndex(where: { $0.id == id }), !lists[idx].builtin else { return }
+        lists[idx].name = trimmed
+        save()
+    }
+
+    func setSource(_ id: UUID, _ source: String?) {
+        guard let idx = lists.firstIndex(where: { $0.id == id }) else { return }
+        lists[idx].source = source
         save()
     }
 
@@ -113,10 +154,12 @@ final class AppStore: ObservableObject {
             var updated = lists[idx]
             updated.name = "电视直播"
             updated.items = items
+            updated.updatedAt = Date()
             lists[idx] = updated
             activeID = updated.id
         } else {
-            let builtin = SourceList(name: "电视直播", items: items, builtin: true)
+            var builtin = SourceList(name: "电视直播", items: items, builtin: true)
+            builtin.updatedAt = Date()
             lists.insert(builtin, at: 0)
             activeID = builtin.id
         }

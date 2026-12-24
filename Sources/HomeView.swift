@@ -49,6 +49,7 @@ struct PlaySession: Identifiable {
 
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject private var epg = EPGStore.shared
 
     @State private var query = ""
     @State private var showSearch = false
@@ -76,14 +77,6 @@ struct HomeView: View {
         return types
     }
 
-    private var chipNames: [String] {
-        var names = ["全部"]
-        names.append(contentsOf: store.groups)
-        if !store.favorites.isEmpty { names.append("收藏") }
-        if !store.history.isEmpty { names.append("历史") }
-        return names
-    }
-
     private var sections: [GroupSection] {
         store.groups.compactMap { name -> GroupSection? in
             let items = store.items(in: name, query: query)
@@ -107,14 +100,14 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 header
                 if showSearch { searchField }
-                chips
+                selectionBar
                 content
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationBarHidden(true)
             .onAppear { EPGStore.shared.load(items: store.activeItems) }
             .sheet(isPresented: $showImportURL, onDismiss: { importInitial = nil }) {
-                ImportURLView(initialURL: importInitial, onDone: { count, name in
+                ImportSheet(initialURL: importInitial, onDone: { count, name in
                     flash("已导入 \(count) 个（\(name)）")
                     selected = "全部"
                 })
@@ -168,7 +161,7 @@ struct HomeView: View {
                     Button {
                         showImportURL = true
                     } label: {
-                        Label("从网址导入列表", systemImage: "link")
+                        Label("导入直播源", systemImage: "link")
                     }
                     Button {
                         showFilePicker = true
@@ -247,29 +240,45 @@ struct HomeView: View {
         .padding(.bottom, 8)
     }
 
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-                ForEach(chipNames, id: \.self) { name in
+    /// 进到某个分组后显示返回条；首页保持干净，只留分类卡
+    private var selectionBar: some View {
+        Group {
+            if selected == "全部" {
+                EmptyView()
+            } else {
+                HStack(spacing: 8) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.12)) { selected = name }
+                        withAnimation(.easeInOut(duration: 0.12)) { selected = "全部" }
                     } label: {
-                        Text(chipLabel(name))
-                            .font(.subheadline.weight(selected == name ? .semibold : .regular))
-                            .foregroundStyle(selected == name ? Color(.systemBackground) : .primary)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule().fill(selected == name ? Color.primary : Color(.secondarySystemGroupedBackground))
-                            )
+                        HStack(spacing: 2) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("全部")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
                     }
                     .buttonStyle(.plain)
+
+                    HStack(spacing: 6) {
+                        Circle().fill(tintFor(selected)).frame(width: 6, height: 6)
+                        Text(chipLabel(selected))
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("\(currentItems.count)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 4)
+
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 1)
         }
-        .padding(.bottom, 8)
     }
 
     // MARK: 内容
@@ -279,6 +288,10 @@ struct HomeView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     if selected == "全部" {
+                        categoryNav
+                        if !nowItems.isEmpty {
+                            nowSection
+                        }
                         if !continueItems.isEmpty {
                             continueSection
                         }
@@ -321,6 +334,180 @@ struct HomeView: View {
         }
     }
 
+    // MARK: 分类导航（横滑大类卡）
+
+    private var groupCounts: [(String, Int)] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for item in store.activeItems {
+            let g = item.group.isEmpty ? "未分组" : item.group
+            if counts[g] == nil { order.append(g) }
+            counts[g, default: 0] += 1
+        }
+        return order.map { ($0, counts[$0] ?? 0) }.sorted { $0.1 > $1.1 }
+    }
+
+    private var categoryNav: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("全部频道").font(.headline)
+                Text("\(groupCounts.count) 类")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 9) {
+                    ForEach(groupCounts.indices, id: \.self) { i in
+                        categoryCard(groupCounts[i].0, groupCounts[i].1)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 1)
+            }
+        }
+    }
+
+    private func categoryCard(_ name: String, _ count: Int) -> some View {
+        let tint = tintFor(name)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.12)) { selected = name }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Image(systemName: Theme.icon(name, ""))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 30, height: 30)
+                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                Text(chipLabel(name))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .padding(.top, 7)
+
+                Text("\(count) 个台")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 10)
+            .frame(width: 84, alignment: .leading)
+            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 正在播
+
+    private var nowItems: [PlayItem] {
+        guard !epg.programs.isEmpty else { return [] }
+        let now = Date()
+        var result: [PlayItem] = []
+        for item in store.activeItems.prefix(80) {
+            if result.count >= 8 { break }
+            if epg.current(for: item, at: now) != nil { result.append(item) }
+        }
+        return result
+    }
+
+    private var nowSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(Color.red).frame(width: 6, height: 6)
+                Text("正在播").font(.headline)
+                Spacer()
+                Text("节目单已更新")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(nowItems) { item in
+                        nowCard(item)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func nowCard(_ item: PlayItem) -> some View {
+        let tint = tintFor(item.group)
+        let program = epg.current(for: item)
+        var ratio: Double = 0
+        if let program = program {
+            let span = program.end.timeIntervalSince(program.start)
+            if span > 1 {
+                ratio = min(1, max(0, Date().timeIntervalSince(program.start) / span))
+            }
+        }
+        return Button {
+            open(item, in: nowItems)
+        } label: {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.98), tint.opacity(0.62)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.02), Color.black.opacity(0.2)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 4) {
+                        Circle().fill(.white.opacity(0.9)).frame(width: 5, height: 5)
+                        Text("直播中")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    Spacer(minLength: 0)
+                    Text(item.title)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if let program = program {
+                        Text(program.title)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                            .padding(.top, 2)
+                    }
+                    Spacer().frame(height: 9)
+                    Capsule()
+                        .fill(.white.opacity(0.3))
+                        .frame(height: 3)
+                        .overlay(alignment: .leading) {
+                            GeometryReader { geo in
+                                Capsule()
+                                    .fill(.white)
+                                    .frame(width: max(2, geo.size.width * ratio), height: 3)
+                            }
+                            .frame(height: 3)
+                        }
+                }
+                .padding(13)
+            }
+            .frame(width: 250, height: 118)
+        }
+        .buttonStyle(.plain)
+    }
+
     private var continueSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("接着看")
@@ -340,8 +527,20 @@ struct HomeView: View {
     private var favoritesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
+                Circle().fill(Color.orange).frame(width: 6, height: 6)
                 Text("我的收藏").font(.headline)
                 Text("\(store.favorites.count)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.12)) { selected = "收藏" }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("查看全部").font(.caption)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 16)
 
@@ -686,148 +885,5 @@ struct HomeView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { showToast = false }
             }
         }
-    }
-}
-
-// MARK: - 从网址导入
-
-struct ImportURLView: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-
-    var initialURL: String?
-    var onDone: (Int, String) -> Void
-
-    @State private var text = ""
-    @State private var pasted = ""
-    @State private var loading = false
-    @State private var message = ""
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("https://.../playlist.m3u", text: $text, axis: .vertical)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .lineLimit(1...3)
-                } header: {
-                    Text("列表地址")
-                } footer: {
-                    Text("支持 #EXTM3U 格式，会按 group-title 自动分组成频道清单，并存为一份独立片单。复制时带上了中文说明也能自动识别。")
-                }
-
-                Section {
-                    Button {
-                        load()
-                    } label: {
-                        HStack {
-                            Text(loading ? "加载中…" : "加载列表")
-                            Spacer()
-                            if loading { ProgressView() }
-                        }
-                    }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading)
-
-                    if !message.isEmpty {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Section {
-                    TextEditor(text: $pasted)
-                        .frame(minHeight: 110)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("或直接粘贴列表内容")
-                } footer: {
-                    Text("如果手机网络打不开链接（如被运营商拦截），可在 Safari 里打开地址、全选复制内容，粘贴到这里直接解析，无需联网下载。")
-                }
-
-                Section {
-                    Button {
-                        parsePasted()
-                    } label: {
-                        Text("解析粘贴的内容")
-                    }
-                    .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading)
-                }
-            }
-            .navigationTitle("导入列表")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-            .onAppear {
-                if text.isEmpty, let initialURL { text = initialURL }
-            }
-        }
-    }
-
-    private func finishImport(_ items: [PlayItem], name: String) {
-        store.addList(name: name, items: items)
-        message = "已导入 \(items.count) 个频道"
-        onDone(items.count, name)
-    }
-
-    private func load() {
-        guard let url = URLSanitizer.extract(text) else {
-            message = "没识别到有效网址，请确认链接完整（以 http 或 https 开头）"
-            return
-        }
-        loading = true
-        message = ""
-
-        Task {
-            do {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 20
-                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let content = String(data: data, encoding: .utf8) ?? ""
-
-                await MainActor.run {
-                    loading = false
-                    if content.contains("#EXTM3U") || content.contains("#EXTINF") {
-                        let items = PlaylistParser.parse(content, baseURL: url)
-                        if items.isEmpty {
-                            message = "列表解析结果为空，可能格式不支持"
-                        } else {
-                            let name = url.lastPathComponent.isEmpty ? (url.host ?? "导入列表") : url.lastPathComponent
-                            finishImport(items, name: name)
-                        }
-                    } else if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-                        message = "服务器返回 \(http.statusCode)，该地址可能已失效或需要授权。可改用下方粘贴内容，或在 Safari 中打开后用「从文件导入」。"
-                    } else {
-                        message = "这不是列表文件，若是单个播放地址请回首页用「粘贴地址播放」。"
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    loading = false
-                    message = "加载失败：\(error.localizedDescription)。可能是当前网络打不开该地址，可改用下方「粘贴列表内容」，或在 Safari 下载后用「从文件导入」。"
-                }
-            }
-        }
-    }
-
-    private func parsePasted() {
-        let content = pasted
-        guard content.contains("#EXTM3U") || content.contains("#EXTINF") else {
-            message = "粘贴的内容里没有识别到频道列表（应包含 #EXTINF 行）"
-            return
-        }
-        let items = PlaylistParser.parse(content, baseURL: URL(string: "https://import.local/playlist.m3u")!)
-        guard !items.isEmpty else {
-            message = "解析结果为空，请确认是完整的 m3u 文本"
-            return
-        }
-        finishImport(items, name: "粘贴的列表")
     }
 }

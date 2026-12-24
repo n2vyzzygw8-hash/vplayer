@@ -310,8 +310,8 @@ struct ProfileView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 14) {
                         statsCard
+                        importCard
                         libraryCard
-                        listsCard
                         actionsCard
                         aboutCard
                     }
@@ -335,7 +335,7 @@ struct ProfileView: View {
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showImportURL) {
-                ImportURLView(initialURL: nil, onDone: { count, name in
+                ImportSheet(initialURL: nil, onDone: { count, name in
                     flash("已导入 \(count) 个（\(name)）")
                 })
             }
@@ -356,6 +356,38 @@ struct ProfileView: View {
         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
+    private var importCard: some View {
+        Button {
+            showImportURL = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color(.systemBackground))
+                    .frame(width: 38, height: 38)
+                    .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("导入新直播源")
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(Color(.systemBackground))
+                    Text("支持 m3u 链接、粘贴文本、本地文件")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.white.opacity(0.7))
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.55))
+            }
+            .padding(16)
+            .background(Color.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func statBlock(_ value: String, _ label: String) -> some View {
         VStack(spacing: 3) {
             Text(value).font(.system(size: 20, weight: .bold))
@@ -366,6 +398,15 @@ struct ProfileView: View {
 
     private var libraryCard: some View {
         VStack(spacing: 0) {
+            NavigationLink {
+                ListManagerView()
+            } label: {
+                navRow("片单管理", "rectangle.stack.fill", "\(store.lists.count) 份")
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 48)
+
             NavigationLink {
                 LibraryView(kind: .favorites)
             } label: {
@@ -462,68 +503,9 @@ struct ProfileView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 
-    private var listsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("片单")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 6)
-
-            ForEach(store.lists) { list in
-                Button {
-                    store.activate(list.id)
-                    flash("已切到「\(list.name)」")
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: list.builtin ? "shippingbox.fill" : "square.stack.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(list.name)
-                                .font(.system(size: 15))
-                                .foregroundStyle(.primary)
-                            Text("\(list.items.count) 个频道" + (list.builtin ? " · 内置" : ""))
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if store.activeID == list.id {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        }
-                        if !list.builtin {
-                            Button {
-                                store.removeList(list.id)
-                                flash("已移除「\(list.name)」")
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if list.id != store.lists.last?.id {
-                    Divider().padding(.leading, 48)
-                }
-            }
-        }
-        .padding(.bottom, 8)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
     private var actionsCard: some View {
         VStack(spacing: 0) {
-            row("从链接导入列表", "link") {
+            row("导入直播源（链接 / 粘贴 / 文件）", "link") {
                 showImportURL = true
             }
             Divider().padding(.leading, 48)

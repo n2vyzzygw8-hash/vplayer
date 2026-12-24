@@ -9,10 +9,21 @@ struct PlayItem: Identifiable, Codable, Hashable {
     var addedAt: Date = Date()
 }
 
+/// 一份片单：内置频道，或用户导入的 m3u
+struct SourceList: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var items: [PlayItem]
+    var builtin: Bool = false
+    var addedAt: Date = Date()
+
+    var liveCount: Int { items.count }
+}
+
 struct StoreSnapshot: Codable {
+    var lists: [SourceList] = []
+    var activeID: UUID?
     var history: [PlayItem] = []
-    var playlist: [PlayItem] = []
-    var playlistName: String = ""
     var favorites: [PlayItem] = []
     var resume: [String: Double] = [:]
     var failed: [String] = []
@@ -22,28 +33,69 @@ struct GroupSection: Identifiable {
     var id: String { name }
     let name: String
     let items: [PlayItem]
-    let favorites: Bool
 
-    init(name: String, items: [PlayItem], favorites: Bool = false) {
+    init(name: String, items: [PlayItem]) {
         self.name = name
         self.items = items
-        self.favorites = favorites
     }
 }
 
 final class AppStore: ObservableObject {
+    @Published private(set) var lists: [SourceList] = []
+    @Published private(set) var activeID: UUID?
     @Published private(set) var history: [PlayItem] = []
-    @Published private(set) var playlist: [PlayItem] = []
-    @Published private(set) var playlistName: String = ""
     @Published private(set) var favorites: [PlayItem] = []
     @Published private(set) var resume: [String: Double] = [:]
     @Published private(set) var failed: Set<String> = []
 
-    private let key = "vplayer.store.v2"
+    private let key = "vplayer.store.v3"
 
     init() {
         load()
         seedIfNeeded()
+    }
+
+    // MARK: 当前片单
+
+    var activeList: SourceList? {
+        lists.first { $0.id == activeID }
+    }
+
+    var activeItems: [PlayItem] {
+        activeList?.items ?? []
+    }
+
+    var activeName: String {
+        activeList?.name ?? ""
+    }
+
+    func activate(_ id: UUID) {
+        guard lists.contains(where: { $0.id == id }) else { return }
+        activeID = id
+        save()
+    }
+
+    func addList(name: String, items: [PlayItem]) {
+        guard !items.isEmpty else { return }
+        var newList = SourceList(name: name, items: items)
+        if let old = lists.firstIndex(where: { $0.name == name && !$0.builtin }) {
+            newList.id = lists[old].id
+            lists[old] = newList
+        } else {
+            lists.append(newList)
+        }
+        activeID = newList.id
+        save()
+    }
+
+    func removeList(_ id: UUID) {
+        guard let idx = lists.firstIndex(where: { $0.id == id }) else { return }
+        guard !lists[idx].builtin else { return }
+        lists.remove(at: idx)
+        if activeID == id {
+            activeID = lists.first?.id
+        }
+        save()
     }
 
     // MARK: 内置频道
@@ -54,15 +106,26 @@ final class AppStore: ObservableObject {
               let text = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
         let items = PlaylistParser.parse(text, baseURL: url)
         guard !items.isEmpty else { return 0 }
-        setPlaylist(items, name: "内置频道")
+
+        if let idx = lists.firstIndex(where: { $0.builtin }) {
+            var updated = lists[idx]
+            updated.items = items
+            lists[idx] = updated
+            activeID = updated.id
+        } else {
+            let builtin = SourceList(name: "内置频道", items: items, builtin: true)
+            lists.insert(builtin, at: 0)
+            activeID = builtin.id
+        }
+        save()
         return items.count
     }
 
     private func seedIfNeeded() {
-        let flag = "vplayer.seeded.v1"
+        let flag = "vplayer.seeded.v2"
         guard !UserDefaults.standard.bool(forKey: flag) else { return }
         UserDefaults.standard.set(true, forKey: flag)
-        if playlist.isEmpty {
+        if lists.isEmpty {
             _ = loadSeed()
         }
     }
@@ -84,21 +147,6 @@ final class AppStore: ObservableObject {
 
     func clearHistory() {
         history = []
-        save()
-    }
-
-    // MARK: 列表
-
-    func setPlaylist(_ items: [PlayItem], name: String) {
-        playlist = items
-        playlistName = name
-        failed = Set<String>()
-        save()
-    }
-
-    func clearPlaylist() {
-        playlist = []
-        playlistName = ""
         save()
     }
 
@@ -145,10 +193,10 @@ final class AppStore: ObservableObject {
         failed.contains(item.url)
     }
 
-    // MARK: 分组
+    // MARK: 分组与检索
 
     var groups: [String] {
-        let names = Set(playlist.map { $0.group.isEmpty ? "未分组" : $0.group })
+        let names = Set(activeItems.map { $0.group.isEmpty ? "未分组" : $0.group })
         var arr = Array(names).sorted()
         if let i = arr.firstIndex(of: "未分组") {
             arr.remove(at: i)
@@ -158,7 +206,7 @@ final class AppStore: ObservableObject {
     }
 
     func items(in group: String, query: String) -> [PlayItem] {
-        var list = playlist.filter { ($0.group.isEmpty ? "未分组" : $0.group) == group }
+        var list = activeItems.filter { ($0.group.isEmpty ? "未分组" : $0.group) == group }
         if !query.isEmpty {
             list = list.filter {
                 $0.title.localizedCaseInsensitiveContains(query) || $0.url.localizedCaseInsensitiveContains(query)
@@ -179,9 +227,9 @@ final class AppStore: ObservableObject {
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: key) else { return }
         guard let snap = try? JSONDecoder().decode(StoreSnapshot.self, from: data) else { return }
+        lists = snap.lists
+        activeID = snap.activeID ?? snap.lists.first?.id
         history = snap.history
-        playlist = snap.playlist
-        playlistName = snap.playlistName
         favorites = snap.favorites
         resume = snap.resume
         failed = Set(snap.failed)
@@ -189,9 +237,9 @@ final class AppStore: ObservableObject {
 
     private func save() {
         let snap = StoreSnapshot(
+            lists: lists,
+            activeID: activeID,
             history: history,
-            playlist: playlist,
-            playlistName: playlistName,
             favorites: favorites,
             resume: resume,
             failed: Array(failed)

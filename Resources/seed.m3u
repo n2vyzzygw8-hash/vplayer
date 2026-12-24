@@ -150,3 +150,22 @@ https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8
 https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8
 #EXTINF:-1 group-title="国际/测试",Mux 测试流
 https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-1 综合
+http://ivi.bupt.edu.cn/hls/cctv1.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-2 财经
+http://ivi.bupt.edu.cn/hls/cctv2.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-5 体育
+http://ivi.bupt.edu.cn/hls/cctv5.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-6 电影
+http://ivi.bupt.edu.cn/hls/cctv6.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-8 电视剧
+http://ivi.bupt.edu.cn/hls/cctv8.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-9 纪录
+http://ivi.bupt.edu.cn/hls/cctv9.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-13 新闻
+http://ivi.bupt.edu.cn/hls/cctv13.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-14 少儿动画
+http://ivi.bupt.edu.cn/hls/cctv14.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-17 农业
+http://ivi.bupt.edu.cn/hls/cctv17.m3u8

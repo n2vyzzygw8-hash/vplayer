@@ -50,7 +50,9 @@ struct HomeView: View {
                 } header: {
                     Text("视频源")
                 } footer: {
-                    Text(status.isEmpty ? "支持 HLS 直播（m3u8）、mp4、mov，地址需带 http:// 或 https://" : status)
+                    Text(status.isEmpty
+                         ? "当前片单「\(store.activeName)」共 \(store.activeItems.count) 个 · 支持 m3u8 直播、mp4/mov 点播"
+                         : status)
                 }
 
                 if !favoriteItems.isEmpty {
@@ -96,19 +98,31 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
+                        if store.lists.count > 1 {
+                            Menu("切换片单") {
+                                ForEach(store.lists) { list in
+                                    Button {
+                                        store.activate(list.id)
+                                        status = "已切到「\(list.name)」（\(list.items.count) 个）"
+                                    } label: {
+                                        Text(list.id == store.activeList?.id ? "✓ \(list.name)" : list.name)
+                                    }
+                                }
+                            }
+                        }
                         Button("恢复内置频道") {
                             let n = store.loadSeed()
                             status = n > 0 ? "已恢复内置频道（\(n) 个）" : "内置频道读取失败"
                         }
+                        if let act = store.activeList, !act.builtin {
+                            Button("移除当前片单", role: .destructive) {
+                                store.removeList(act.id)
+                                status = "已移除「\(act.name)」"
+                            }
+                        }
                         Button("清空历史记录", role: .destructive) {
                             store.clearHistory()
                             status = "历史记录已清空"
-                        }
-                        if !store.playlist.isEmpty {
-                            Button("清空频道列表", role: .destructive) {
-                                store.clearPlaylist()
-                                status = "频道列表已清空"
-                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -299,7 +313,7 @@ struct HomeView: View {
                 errorText = "文件里没解析到频道，确认是不是 m3u/m3u8 列表"
                 showError = true
             } else {
-                store.setPlaylist(items, name: url.lastPathComponent)
+                store.addList(name: url.lastPathComponent, items: items)
                 status = "已从文件导入 \(items.count) 个频道"
             }
         }
@@ -385,7 +399,7 @@ struct ImportURLView: View {
                         if items.isEmpty {
                             message = "列表解析结果为空，可能格式不支持"
                         } else {
-                            store.setPlaylist(items, name: url.lastPathComponent)
+                            store.addList(name: url.lastPathComponent, items: items)
                             message = "已导入 \(items.count) 个频道"
                             onDone(items.count, url.lastPathComponent)
                         }

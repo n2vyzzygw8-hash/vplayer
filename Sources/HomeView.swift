@@ -1,79 +1,80 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
+
     @State private var urlText = ""
-    @State private var showImport = false
+    @State private var query = ""
+    @State private var showImportURL = false
+    @State private var showFilePicker = false
     @State private var playing: PlayItem?
+    @State private var status = ""
     @State private var errorText = ""
     @State private var showError = false
+
+    private var importTypes: [UTType] {
+        var types: [UTType] = [.plainText, .text]
+        if let m3u = UTType(filenameExtension: "m3u") { types.insert(m3u, at: 0) }
+        if let m3u8 = UTType(filenameExtension: "m3u8") { types.insert(m3u8, at: 0) }
+        return types
+    }
+
+    private var sections: [GroupSection] {
+        store.groups.compactMap { name -> GroupSection? in
+            let items = store.items(in: name, query: query)
+            return items.isEmpty ? nil : GroupSection(name: name, items: items)
+        }
+    }
+
+    private var favoriteItems: [PlayItem] {
+        store.match(store.favorites, query: query)
+    }
+
+    private var historyItems: [PlayItem] {
+        store.match(store.history, query: query)
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    TextField("粘贴视频地址，如 https://.../index.m3u8", text: $urlText, axis: .vertical)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .lineLimit(1...3)
-                        .font(.callout)
-
-                    HStack(spacing: 10) {
-                        Button(action: pasteAndPlay) {
-                            Label("粘贴播放", systemImage: "doc.on.clipboard")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button(action: playTyped) {
-                            Label("播放", systemImage: "play.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-
-                    Button {
-                        showImport = true
-                    } label: {
-                        Label("导入 m3u / m3u8 频道列表", systemImage: "list.bullet.rectangle")
-                            .font(.footnote)
-                    }
+                    inputBlock
                 } header: {
                     Text("视频源")
                 } footer: {
-                    Text("支持 HLS 直播流（.m3u8）、mp4、mov 等系统原生可解格式。地址需带 http:// 或 https://。")
+                    Text(status.isEmpty ? "支持 HLS 直播（m3u8）、mp4、mov，地址需带 http:// 或 https://" : status)
                 }
 
-                if !store.playlist.isEmpty {
+                if !favoriteItems.isEmpty {
                     Section {
-                        ForEach(store.playlist) { item in
-                            Button {
-                                open(item)
-                            } label: {
-                                rowView(item)
-                            }
+                        ForEach(favoriteItems) { item in
+                            row(item)
                         }
                     } header: {
-                        Text(store.playlistName.isEmpty
-                             ? "频道列表（\(store.playlist.count)）"
-                             : "\(store.playlistName)（\(store.playlist.count)）")
+                        Text("收藏（\(favoriteItems.count)）")
+                    }
+                }
+
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.items) { item in
+                            row(item)
+                        }
+                    } header: {
+                        Text("\(section.name)（\(section.items.count)）")
                     }
                 }
 
                 Section {
-                    if store.history.isEmpty {
+                    if historyItems.isEmpty {
                         Text("还没有播放记录")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(store.history) { item in
-                        Button {
-                            open(item)
-                        } label: {
-                            rowView(item)
-                        }
+                    ForEach(historyItems) { item in
+                        row(item)
                     }
                     .onDelete { store.removeHistory(at: $0) }
                 } header: {
@@ -82,25 +83,42 @@ struct HomeView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("影音播放")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索频道或地址")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("清空历史记录", role: .destructive) { store.clearHistory() }
+                        Button("清空历史记录", role: .destructive) {
+                            store.clearHistory()
+                            status = "历史记录已清空"
+                        }
                         if !store.playlist.isEmpty {
-                            Button("清空频道列表", role: .destructive) { store.removePlaylist() }
+                            Button("清空频道列表", role: .destructive) {
+                                store.clearPlaylist()
+                                status = "频道列表已清空"
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
                 }
             }
-            .sheet(isPresented: $showImport) {
-                ImportView()
+            .sheet(isPresented: $showImportURL) {
+                ImportURLView(onDone: { count, name in
+                    status = "已导入 \(count) 个频道（\(name)）"
+                })
+            }
+            .fileImporter(
+                isPresented: $showFilePicker,
+                allowedContentTypes: importTypes,
+                allowsMultipleSelection: false
+            ) { result in
+                handleFile(result)
             }
             .fullScreenCover(item: $playing) { item in
                 PlayerScreen(item: item)
+                    .environmentObject(store)
             }
-            .alert("地址无法播放", isPresented: $showError) {
+            .alert("提示", isPresented: $showError) {
                 Button("好", role: .cancel) { }
             } message: {
                 Text(errorText)
@@ -108,28 +126,101 @@ struct HomeView: View {
         }
     }
 
-    private func rowView(_ item: PlayItem) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "play.circle.fill")
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.callout)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(item.url)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    // MARK: - 组件
+
+    private var inputBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("粘贴视频地址，如 https://.../index.m3u8", text: $urlText, axis: .vertical)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .lineLimit(1...3)
+                .font(.callout)
+
+            HStack(spacing: 10) {
+                Button(action: pasteAndPlay) {
+                    Label("粘贴播放", systemImage: "doc.on.clipboard")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                Button(action: playTyped) {
+                    Label("播放", systemImage: "play.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
             }
-            Spacer(minLength: 0)
+
+            HStack(spacing: 10) {
+                Button {
+                    showImportURL = true
+                } label: {
+                    Label("从网址导入列表", systemImage: "link")
+                        .font(.footnote)
+                }
+                Spacer()
+                Button {
+                    showFilePicker = true
+                } label: {
+                    Label("从文件导入", systemImage: "folder")
+                        .font(.footnote)
+                }
+            }
         }
-        .contentShape(Rectangle())
+        .padding(.vertical, 4)
     }
 
+    private func row(_ item: PlayItem) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                open(item)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(item.title)
+                                .font(.callout)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if store.isFailed(item) {
+                                Text("失效")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.red.opacity(0.14))
+                                    .foregroundStyle(.red)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        Text(item.url)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                store.toggleFavorite(item)
+            } label: {
+                Image(systemName: store.isFavorite(item) ? "star.fill" : "star")
+                    .font(.footnote)
+                    .foregroundStyle(store.isFavorite(item) ? Color.orange : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    // MARK: - 动作
+
     private func open(_ item: PlayItem) {
-        store.addHistory(item)
+        store.touch(item)
         playing = item
     }
 
@@ -166,5 +257,137 @@ struct HomeView: View {
         let item = PlayItem(title: name, url: url.absoluteString)
         open(item)
         urlText = ""
+    }
+
+    private func handleFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let err):
+            errorText = err.localizedDescription
+            showError = true
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+            var content: String?
+            if let s = try? String(contentsOf: url, encoding: .utf8) {
+                content = s
+            } else if let data = try? Data(contentsOf: url), let s = String(data: data, encoding: .utf8) {
+                content = s
+            }
+            guard let text = content else {
+                errorText = "文件读取失败，可能不是文本格式"
+                showError = true
+                return
+            }
+            let items = PlaylistParser.parse(text, baseURL: url)
+            if items.isEmpty {
+                errorText = "文件里没解析到频道，确认是不是 m3u/m3u8 列表"
+                showError = true
+            } else {
+                store.setPlaylist(items, name: url.lastPathComponent)
+                status = "已从文件导入 \(items.count) 个频道"
+            }
+        }
+    }
+}
+
+// MARK: - 从网址导入
+
+struct ImportURLView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    var onDone: (Int, String) -> Void
+
+    @State private var text = ""
+    @State private var loading = false
+    @State private var message = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("https://.../playlist.m3u", text: $text, axis: .vertical)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .lineLimit(1...3)
+                } header: {
+                    Text("列表地址")
+                } footer: {
+                    Text("支持 #EXTM3U 格式，会自动按 group-title 分组成频道清单。")
+                }
+
+                Section {
+                    Button {
+                        load()
+                    } label: {
+                        HStack {
+                            Text(loading ? "加载中…" : "加载列表")
+                            Spacer()
+                            if loading { ProgressView() }
+                        }
+                    }
+                    .disabled(text.isEmpty || loading)
+
+                    if !message.isEmpty {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("导入列表")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func load() {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: raw) else {
+            message = "地址格式不对"
+            return
+        }
+        loading = true
+        message = ""
+
+        Task {
+            do {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 20
+                let (data, _) = try await URLSession.shared.data(for: request)
+                let content = String(data: data, encoding: .utf8) ?? ""
+
+                if content.contains("#EXTM3U") || content.contains("#EXTINF") {
+                    let items = PlaylistParser.parse(content, baseURL: url)
+                    await MainActor.run {
+                        loading = false
+                        if items.isEmpty {
+                            message = "列表解析结果为空，可能格式不支持"
+                        } else {
+                            store.setPlaylist(items, name: url.lastPathComponent)
+                            message = "已导入 \(items.count) 个频道"
+                            onDone(items.count, url.lastPathComponent)
+                        }
+                    }
+                } else {
+                    await MainActor.run {
+                        loading = false
+                        message = "这不是列表文件，回首页点「播放」直接打开即可"
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    loading = false
+                    message = "加载失败：\(error.localizedDescription)"
+                }
+            }
+        }
     }
 }

@@ -51,6 +51,8 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIRequiresFullScreen: false
+        UIBackgroundModes:
+          - audio
 
 schemes:
   VPlayer:

@@ -36,6 +36,7 @@ targets:
       properties:
         CFBundleDisplayName: 影音播放
         CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: VPlayer
         UILaunchScreen: {}
         UIApplicationSceneManifest:

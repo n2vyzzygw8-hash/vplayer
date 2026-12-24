@@ -19,6 +19,24 @@ https://fastlive.cctvplus.com/out/v1/ca6f9297b7314a63959435028af287fc/index.m3u8
 https://fastlive.cctvplus.com/out/v1/8b4721e0e55f41c0b6dc1f62a79f4a2d/index.m3u8
 #EXTINF:-1 group-title="央视/官方",发现中国
 https://fastlive.cctvplus.com/out/v1/8442c3bfd4c64a3984389328f6087879/index.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-1 综合
+http://ivi.bupt.edu.cn/hls/cctv1.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-2 财经
+http://ivi.bupt.edu.cn/hls/cctv2.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-5 体育
+http://ivi.bupt.edu.cn/hls/cctv5.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-6 电影
+http://ivi.bupt.edu.cn/hls/cctv6.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-8 电视剧
+http://ivi.bupt.edu.cn/hls/cctv8.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-9 纪录
+http://ivi.bupt.edu.cn/hls/cctv9.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-13 新闻
+http://ivi.bupt.edu.cn/hls/cctv13.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-14 少儿动画
+http://ivi.bupt.edu.cn/hls/cctv14.m3u8
+#EXTINF:-1 group-title="央视直播（国内源）",CCTV-17 农业
+http://ivi.bupt.edu.cn/hls/cctv17.m3u8
 #EXTINF:-1 group-title="卫视",湖南卫视
 http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/dWlwPTEyNy4wLjAuMSZ1aWQ9cWluZy1jbXMmbm5fdGltZXpvbmU9OCZjZG5leF9pZD1hbF9obHNfbGR2dCZ1dWlkPTliODY4NmU5ZTM2YzYwMmMmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8
 #EXTINF:-1 group-title="卫视",浙江国际
@@ -135,7 +153,6 @@ https://d2w9q46ikgrcwx.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68
 https://raycom-accdn-firetv.amagi.tv/playlist.m3u8
 #EXTINF:-1 group-title="体育",欧广联体育
 https://amg26268-amg26268c34-amgplt0018.playout.now3.amagi.tv/ts-us-e2-n1/playlist/amg26268-amg26268c34-amgplt0018/playlist.m3u8
-
 #EXTINF:-1 group-title="国际/测试",DW 英语
 https://dwamdstream103.akamaized.net/hls/live/2015526/dwstream103/index.m3u8
 #EXTINF:-1 group-title="国际/测试",France 24 英语
@@ -150,22 +167,3 @@ https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8
 https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8
 #EXTINF:-1 group-title="国际/测试",Mux 测试流
 https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
-
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-1 综合
-http://ivi.bupt.edu.cn/hls/cctv1.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-2 财经
-http://ivi.bupt.edu.cn/hls/cctv2.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-5 体育
-http://ivi.bupt.edu.cn/hls/cctv5.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-6 电影
-http://ivi.bupt.edu.cn/hls/cctv6.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-8 电视剧
-http://ivi.bupt.edu.cn/hls/cctv8.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-9 纪录
-http://ivi.bupt.edu.cn/hls/cctv9.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-13 新闻
-http://ivi.bupt.edu.cn/hls/cctv13.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-14 少儿动画
-http://ivi.bupt.edu.cn/hls/cctv14.m3u8
-#EXTINF:-1 group-title="央视直播（国内源）",CCTV-17 农业
-http://ivi.bupt.edu.cn/hls/cctv17.m3u8

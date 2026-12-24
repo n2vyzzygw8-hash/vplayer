@@ -11,20 +11,37 @@ struct PlaySession: Identifiable {
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
 
-    @State private var urlText = ""
     @State private var query = ""
+    @State private var showSearch = false
+    @State private var selected = "全部"
+    @State private var session: PlaySession?
     @State private var showImportURL = false
     @State private var showFilePicker = false
-    @State private var session: PlaySession?
-    @State private var status = ""
+    @State private var toast = ""
+    @State private var showToast = false
+    @State private var toastToken = 0
     @State private var errorText = ""
     @State private var showError = false
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
 
     private var importTypes: [UTType] {
         var types: [UTType] = [.plainText, .text]
         if let m3u = UTType(filenameExtension: "m3u") { types.insert(m3u, at: 0) }
         if let m3u8 = UTType(filenameExtension: "m3u8") { types.insert(m3u8, at: 0) }
         return types
+    }
+
+    private var chipNames: [String] {
+        var names = ["全部"]
+        names.append(contentsOf: store.groups)
+        if !store.favorites.isEmpty { names.append("收藏") }
+        if !store.history.isEmpty { names.append("历史") }
+        return names
     }
 
     private var sections: [GroupSection] {
@@ -34,104 +51,27 @@ struct HomeView: View {
         }
     }
 
-    private var favoriteItems: [PlayItem] {
-        store.match(store.favorites, query: query)
-    }
-
-    private var historyItems: [PlayItem] {
-        store.match(store.history, query: query)
+    private var currentItems: [PlayItem] {
+        if selected == "全部" { return store.activeItems }
+        if selected == "收藏" { return store.match(store.favorites, query: query) }
+        if selected == "历史" { return store.match(store.history, query: query) }
+        return store.items(in: selected, query: query)
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    inputBlock
-                } header: {
-                    Text("视频源")
-                } footer: {
-                    Text(status.isEmpty
-                         ? "当前片单「\(store.activeName)」共 \(store.activeItems.count) 个 · 支持 m3u8 直播、mp4/mov 点播"
-                         : status)
-                }
-
-                if !favoriteItems.isEmpty {
-                    Section {
-                        ForEach(favoriteItems) { item in
-                            row(item, in: favoriteItems)
-                        }
-                    } header: {
-                        Text("收藏（\(favoriteItems.count)）")
-                    }
-                }
-
-                ForEach(sections) { section in
-                    Section {
-                        ForEach(section.items) { item in
-                            row(item, in: section.items)
-                        }
-                    } header: {
-                        Text("\(section.name)（\(section.items.count)）")
-                    }
-                }
-
-                Section {
-                    if historyItems.isEmpty {
-                        Text("还没有播放记录")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(historyItems) { item in
-                        row(item, in: historyItems)
-                    }
-                    .onDelete { offsets in
-                        let urls = Set(offsets.map { historyItems[$0].url })
-                        store.removeHistory(urls: urls)
-                    }
-                } header: {
-                    Text("历史记录")
-                }
+            VStack(spacing: 0) {
+                header
+                if showSearch { searchField }
+                chips
+                content
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("影音播放")
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索频道或地址")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Menu {
-                        if store.lists.count > 1 {
-                            Menu("切换片单") {
-                                ForEach(store.lists) { list in
-                                    Button {
-                                        store.activate(list.id)
-                                        status = "已切到「\(list.name)」（\(list.items.count) 个）"
-                                    } label: {
-                                        Text(list.id == store.activeList?.id ? "✓ \(list.name)" : list.name)
-                                    }
-                                }
-                            }
-                        }
-                        Button("恢复内置频道") {
-                            let n = store.loadSeed()
-                            status = n > 0 ? "已恢复内置频道（\(n) 个）" : "内置频道读取失败"
-                        }
-                        if let act = store.activeList, !act.builtin {
-                            Button("移除当前片单", role: .destructive) {
-                                store.removeList(act.id)
-                                status = "已移除「\(act.name)」"
-                            }
-                        }
-                        Button("清空历史记录", role: .destructive) {
-                            store.clearHistory()
-                            status = "历史记录已清空"
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                }
-            }
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .navigationBarHidden(true)
             .sheet(isPresented: $showImportURL) {
                 ImportURLView(onDone: { count, name in
-                    status = "已导入 \(count) 个频道（\(name)）"
+                    flash("已导入 \(count) 个（\(name)）")
+                    selected = "全部"
                 })
             }
             .fileImporter(
@@ -153,98 +93,322 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 组件
+    // MARK: 顶部
 
-    private var inputBlock: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("粘贴视频地址，如 https://.../index.m3u8", text: $urlText, axis: .vertical)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .lineLimit(1...3)
-                .font(.callout)
-
-            HStack(spacing: 10) {
-                Button(action: pasteAndPlay) {
-                    Label("粘贴播放", systemImage: "doc.on.clipboard")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-
-                Button(action: playTyped) {
-                    Label("播放", systemImage: "play.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("影音播放")
+                    .font(.system(size: 25, weight: .bold))
+                Text("\(store.activeName) · \(store.activeItems.count) 个频道")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
 
-            HStack(spacing: 10) {
-                Button {
-                    showImportURL = true
-                } label: {
-                    Label("从网址导入列表", systemImage: "link")
-                        .font(.footnote)
+            HStack(spacing: 7) {
+                circleButton(showSearch ? "xmark" : "magnifyingglass") {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        showSearch.toggle()
+                        if !showSearch { query = "" }
+                    }
                 }
-                Spacer()
-                Button {
-                    showFilePicker = true
-                } label: {
-                    Label("从文件导入", systemImage: "folder")
-                        .font(.footnote)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
 
-    private func row(_ item: PlayItem, in list: [PlayItem]) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                open(item, in: list)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "play.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(item.title)
-                                .font(.callout)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if store.isFailed(item) {
-                                Text("失效")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.red.opacity(0.14))
-                                    .foregroundStyle(.red)
-                                    .clipShape(Capsule())
+                Menu {
+                    Button {
+                        pasteAndPlay()
+                    } label: {
+                        Label("粘贴地址播放", systemImage: "doc.on.clipboard")
+                    }
+                    Button {
+                        showImportURL = true
+                    } label: {
+                        Label("从网址导入列表", systemImage: "link")
+                    }
+                    Button {
+                        showFilePicker = true
+                    } label: {
+                        Label("从文件导入", systemImage: "folder")
+                    }
+                } label: {
+                    circleIcon("plus")
+                }
+
+                Menu {
+                    if store.lists.count > 1 {
+                        Menu("切换片单") {
+                            ForEach(store.lists) { list in
+                                Button {
+                                    store.activate(list.id)
+                                    selected = "全部"
+                                    flash("已切到「\(list.name)」")
+                                } label: {
+                                    Text(list.id == store.activeList?.id ? "✓ \(list.name)" : list.name)
+                                }
                             }
                         }
-                        Text(item.url)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
-                    Spacer(minLength: 0)
+                    Button("恢复内置频道") {
+                        let n = store.loadSeed()
+                        selected = "全部"
+                        flash(n > 0 ? "已恢复内置频道（\(n) 个）" : "内置频道读取失败")
+                    }
+                    if let act = store.activeList, !act.builtin {
+                        Button("移除当前片单", role: .destructive) {
+                            store.removeList(act.id)
+                            selected = "全部"
+                            flash("已移除「\(act.name)」")
+                        }
+                    }
+                    Button("清空历史记录", role: .destructive) {
+                        store.clearHistory()
+                        selected = "全部"
+                        flash("历史记录已清空")
+                    }
+                } label: {
+                    circleIcon("ellipsis")
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+    }
 
-            Button {
-                store.toggleFavorite(item)
-            } label: {
-                Image(systemName: store.isFavorite(item) ? "star.fill" : "star")
-                    .font(.footnote)
-                    .foregroundStyle(store.isFavorite(item) ? Color.orange : Color.secondary)
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            TextField("搜索频道或地址", text: $query)
+                .font(.callout)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(chipNames, id: \.self) { name in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.12)) { selected = name }
+                    } label: {
+                        Text(chipLabel(name))
+                            .font(.subheadline.weight(selected == name ? .semibold : .regular))
+                            .foregroundStyle(selected == name ? Color(.systemBackground) : .primary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(selected == name ? Color.primary : Color(.secondarySystemGroupedBackground))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 1)
+        }
+        .padding(.bottom, 8)
+    }
+
+    // MARK: 内容
+
+    private var content: some View {
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if selected == "全部" {
+                        if sections.isEmpty {
+                            emptyView
+                        } else {
+                            ForEach(sections) { section in
+                                groupBlock(section.name, section.items)
+                            }
+                        }
+                    } else if currentItems.isEmpty {
+                        emptyView
+                    } else {
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            ForEach(currentItems) { item in
+                                card(item, group: selected)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, 34)
+            }
+
+            if showToast {
+                Text(toast)
+                    .font(.footnote)
+                    .foregroundStyle(Color(.systemBackground))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.primary.opacity(0.88), in: Capsule())
+                    .padding(.bottom, 18)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
-    // MARK: - 动作
+    private var emptyView: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "rectangle.stack")
+                .font(.system(size: 30))
+                .foregroundStyle(.tertiary)
+            Text(query.isEmpty ? "这个分类还没有频道" : "没有匹配「\(query)」的频道")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
+    private func groupBlock(_ name: String, _ items: [PlayItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(name)
+                    .font(.headline)
+                Text("\(items.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(items) { item in
+                    card(item, group: name)
+                }
+            }
+        }
+    }
+
+    private func card(_ item: PlayItem, group: String) -> some View {
+        let tint = tintFor(group.isEmpty ? item.group : group)
+        return Button {
+            open(item, in: currentItems)
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.16), tint.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(tint.opacity(0.15), lineWidth: 1)
+                    )
+
+                Text(item.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint.opacity(0.95))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.82)
+                    .padding(.horizontal, 7)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if store.isFailed(item) {
+                    Text("失效")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.red, in: Capsule())
+                        .padding(5)
+                } else if store.isFavorite(item) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.orange)
+                        .padding(5)
+                }
+            }
+            .frame(height: 84)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                store.toggleFavorite(item)
+                flash(store.isFavorite(item) ? "已收藏" : "已取消收藏")
+            } label: {
+                Label(store.isFavorite(item) ? "取消收藏" : "收藏", systemImage: "star")
+            }
+            Button {
+                UIPasteboard.general.string = item.url
+                flash("地址已复制")
+            } label: {
+                Label("复制地址", systemImage: "doc.on.doc")
+            }
+            if selected == "历史" {
+                Button(role: .destructive) {
+                    store.removeHistory(urls: [item.url])
+                    flash("已从历史移除")
+                } label: {
+                    Label("从历史移除", systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    // MARK: 小部件
+
+    private func circleButton(_ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            circleIcon(name)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func circleIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 32, height: 32)
+            .background(Color(.secondarySystemGroupedBackground), in: Circle())
+    }
+
+    private func tintFor(_ group: String) -> Color {
+        if group.contains("央视直播") { return .red }
+        if group.contains("央视") { return .red }
+        if group.contains("卫视") { return .blue }
+        if group.contains("城市") { return .green }
+        if group.contains("影视") { return .purple }
+        if group.contains("纪录") { return .teal }
+        if group.contains("少儿") { return .orange }
+        if group.contains("体育") { return .indigo }
+        if group.contains("港澳") { return .pink }
+        if group.contains("国际") { return .gray }
+        return .blue
+    }
+
+    private func chipLabel(_ name: String) -> String {
+        if let cut = name.firstIndex(of: "（") {
+            return String(name[..<cut])
+        }
+        return name
+    }
+
+    // MARK: 动作
 
     private func open(_ item: PlayItem, in list: [PlayItem]) {
         store.touch(item)
@@ -253,38 +417,22 @@ struct HomeView: View {
     }
 
     private func pasteAndPlay() {
-        if let s = UIPasteboard.general.string {
-            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                urlText = trimmed
-                playTyped()
-                return
-            }
-        }
-        errorText = "剪贴板里没有可用的地址"
-        showError = true
-    }
-
-    private func playTyped() {
-        let raw = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else {
-            errorText = "请先粘贴或输入视频地址"
+        guard let s = UIPasteboard.general.string else {
+            errorText = "剪贴板里没有可用的地址"
             showError = true
             return
         }
-        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
-            errorText = "地址格式不对，需要以 http:// 或 https:// 开头"
+            errorText = "剪贴板里不是可播放的 http/https 地址"
             showError = true
             return
         }
         var name = url.lastPathComponent
-        if name.isEmpty || name.contains("?") {
-            name = url.host ?? raw
-        }
+        if name.isEmpty || name.contains("?") { name = url.host ?? trimmed }
         let item = PlayItem(title: name, url: url.absoluteString)
         open(item, in: [item])
-        urlText = ""
     }
 
     private func handleFile(_ result: Result<[URL], Error>) {
@@ -314,7 +462,20 @@ struct HomeView: View {
                 showError = true
             } else {
                 store.addList(name: url.lastPathComponent, items: items)
-                status = "已从文件导入 \(items.count) 个频道"
+                selected = "全部"
+                flash("已导入 \(items.count) 个（\(url.lastPathComponent)）")
+            }
+        }
+    }
+
+    private func flash(_ text: String) {
+        toast = text
+        toastToken += 1
+        let token = toastToken
+        withAnimation(.easeInOut(duration: 0.15)) { showToast = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            if token == toastToken {
+                withAnimation(.easeInOut(duration: 0.2)) { showToast = false }
             }
         }
     }
@@ -344,7 +505,7 @@ struct ImportURLView: View {
                 } header: {
                     Text("列表地址")
                 } footer: {
-                    Text("支持 #EXTM3U 格式，会自动按 group-title 分组成频道清单。")
+                    Text("支持 #EXTM3U 格式，会按 group-title 自动分组成频道清单，并存为一份独立片单。")
                 }
 
                 Section {
@@ -392,10 +553,10 @@ struct ImportURLView: View {
                 let (data, _) = try await URLSession.shared.data(for: request)
                 let content = String(data: data, encoding: .utf8) ?? ""
 
-                if content.contains("#EXTM3U") || content.contains("#EXTINF") {
-                    let items = PlaylistParser.parse(content, baseURL: url)
-                    await MainActor.run {
-                        loading = false
+                await MainActor.run {
+                    loading = false
+                    if content.contains("#EXTM3U") || content.contains("#EXTINF") {
+                        let items = PlaylistParser.parse(content, baseURL: url)
                         if items.isEmpty {
                             message = "列表解析结果为空，可能格式不支持"
                         } else {
@@ -403,11 +564,8 @@ struct ImportURLView: View {
                             message = "已导入 \(items.count) 个频道"
                             onDone(items.count, url.lastPathComponent)
                         }
-                    }
-                } else {
-                    await MainActor.run {
-                        loading = false
-                        message = "这不是列表文件，回首页点「播放」直接打开即可"
+                    } else {
+                        message = "这不是列表文件，回首页用「粘贴地址播放」直接打开即可"
                     }
                 }
             } catch {

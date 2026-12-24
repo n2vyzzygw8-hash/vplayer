@@ -196,13 +196,20 @@ final class AppStore: ObservableObject {
     // MARK: 分组与检索
 
     var groups: [String] {
-        let names = Set(activeItems.map { $0.group.isEmpty ? "未分组" : $0.group })
-        var arr = Array(names).sorted()
-        if let i = arr.firstIndex(of: "未分组") {
-            arr.remove(at: i)
-            arr.append("未分组")
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for item in activeItems {
+            let g = item.group.isEmpty ? "未分组" : item.group
+            if !seen.contains(g) {
+                seen.insert(g)
+                ordered.append(g)
+            }
         }
-        return arr
+        if let i = ordered.firstIndex(of: "未分组"), i != ordered.count - 1 {
+            ordered.remove(at: i)
+            ordered.append("未分组")
+        }
+        return ordered
     }
 
     func items(in group: String, query: String) -> [PlayItem] {

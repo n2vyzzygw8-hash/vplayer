@@ -109,9 +109,9 @@ final class PlayerModel: ObservableObject {
         let item = AVPlayerItem(asset: asset)
         // 多缓存一些分片，弱网抖动时不容易一卡一卡
         item.preferredForwardBufferDuration = 20
-        item.automaticallyWaitsToMinimizeStalling = true
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         self.player = AVPlayer(playerItem: item)
+        self.player.automaticallyWaitsToMinimizeStalling = true
         let saved = UserDefaults.standard.float(forKey: PlayerModel.rateKey)
         if saved >= 0.5 && saved <= 2 { rate = saved }
         configureAudio()
@@ -326,9 +326,9 @@ final class PlayerModel: ObservableObject {
             let asset = AVURLAsset(url: target)
             let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 20
-            item.automaticallyWaitsToMinimizeStalling = true
             item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
             self.player.replaceCurrentItem(with: item)
+            self.player.automaticallyWaitsToMinimizeStalling = true
             if !wasLive, resume.isValid, resume.seconds > 2 {
                 self.player.seek(to: resume)
             }

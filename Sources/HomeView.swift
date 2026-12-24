@@ -76,7 +76,10 @@ struct HomeView: View {
                     ForEach(historyItems) { item in
                         row(item)
                     }
-                    .onDelete { store.removeHistory(at: $0) }
+                    .onDelete { offsets in
+                        let urls = Set(offsets.map { historyItems[$0].url })
+                        store.removeHistory(urls: urls)
+                    }
                 } header: {
                     Text("历史记录")
                 }
@@ -85,7 +88,7 @@ struct HomeView: View {
             .navigationTitle("影音播放")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索频道或地址")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button("清空历史记录", role: .destructive) {
                             store.clearHistory()

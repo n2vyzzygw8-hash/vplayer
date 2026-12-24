@@ -55,8 +55,8 @@ final class AppStore: ObservableObject {
         save()
     }
 
-    func removeHistory(at offsets: IndexSet) {
-        history.remove(atOffsets: offsets)
+    func removeHistory(urls: Set<String>) {
+        history.removeAll { urls.contains($0.url) }
         save()
     }
 

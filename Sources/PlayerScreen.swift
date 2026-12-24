@@ -4,6 +4,60 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
+// MARK: - 系统音量
+
+final class VolumeManager {
+    static let shared = VolumeManager()
+    let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+    private var slider: UISlider? {
+        view.subviews.compactMap { $0 as? UISlider }.first
+    }
+
+    var current: Float { slider?.value ?? 0.5 }
+
+    func set(_ value: Float) {
+        let v = min(1, max(0, value))
+        guard let s = slider else { return }
+        DispatchQueue.main.async { s.value = v }
+    }
+}
+
+struct VolumeHost: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        host.alpha = 0.01
+        host.addSubview(VolumeManager.shared.view)
+        return host
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+// MARK: - 投屏按钮
+
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = .white
+        v.activeTintColor = .white
+        v.backgroundColor = .clear
+        return v
+    }
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+// MARK: - 手势状态
+
+final class GestureState {
+    var mode = 0                 // 0 未定 1 亮度 2 音量
+    var startBrightness: CGFloat = 1
+    var startVolume: Float = 0.5
+    var lastTap = Date.distantPast
+    var suppressTap = false
+
+    func reset() { mode = 0 }
+}
+
 // MARK: - 播放内核
 
 final class PlayerModel: ObservableObject {
@@ -11,6 +65,7 @@ final class PlayerModel: ObservableObject {
     let title: String
 
     @Published var isPlaying = false
+    @Published var isBuffering = false
     @Published var isLive = false
     @Published var duration: Double = 0
     @Published var sliderValue: Double = 0
@@ -33,21 +88,17 @@ final class PlayerModel: ObservableObject {
     }
 
     deinit {
-        if let o = timeObserver {
-            player.removeTimeObserver(o)
-        }
+        if let o = timeObserver { player.removeTimeObserver(o) }
         NotificationCenter.default.removeObserver(self)
     }
 
-    // MARK: 播放控制
+    // MARK: 控制
 
     func play(resumeAt: Double) {
         player.defaultRate = rate
         player.play()
         isPlaying = true
-        if resumeAt > 5 {
-            seek(to: resumeAt)
-        }
+        if resumeAt > 5 { seek(to: resumeAt) }
         refreshNowPlaying()
     }
 
@@ -110,6 +161,14 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    func retry() {
+        failed = false
+        isBuffering = true
+        seek(to: 0)
+        player.play()
+        isPlaying = true
+    }
+
     // MARK: 画中画
 
     func attach(layer: AVPlayerLayer) {
@@ -141,10 +200,9 @@ final class PlayerModel: ObservableObject {
     }
 
     private func observeTime() {
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.4, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             guard let self else { return }
-            let seconds = time.seconds
             if let total = self.player.currentItem?.duration.seconds, total.isFinite, total > 1 {
                 self.duration = total
                 self.isLive = false
@@ -152,9 +210,10 @@ final class PlayerModel: ObservableObject {
                 self.isLive = true
                 self.duration = 0
             }
-            if !self.scrubbing, seconds.isFinite {
-                self.sliderValue = seconds
+            if !self.scrubbing, time.seconds.isFinite {
+                self.sliderValue = time.seconds
             }
+            self.isBuffering = (self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
         }
     }
 
@@ -243,24 +302,79 @@ struct PlayerLayerView: UIViewRepresentable {
     }
 }
 
-// MARK: - 播放页
+// MARK: - 播放页外壳（负责换台）
 
 struct PlayerScreen: View {
-    let item: PlayItem
-
+    let items: [PlayItem]
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @State private var index: Int
+
+    init(items: [PlayItem], startIndex: Int) {
+        self.items = items
+        let safe = items.isEmpty ? 0 : min(max(startIndex, 0), items.count - 1)
+        _index = State(initialValue: safe)
+    }
+
+    private var current: PlayItem {
+        if items.isEmpty {
+            return PlayItem(title: "无效频道", url: "https://127.0.0.1/")
+        }
+        return items[min(index, items.count - 1)]
+    }
+
+    var body: some View {
+        PlayerCore(
+            item: current,
+            canPrev: index > 0,
+            canNext: index < items.count - 1,
+            onPrev: { switchChannel(index - 1) },
+            onNext: { switchChannel(index + 1) },
+            onClose: { dismiss() }
+        )
+        .id(current.url)
+    }
+
+    private func switchChannel(_ target: Int) {
+        guard items.indices.contains(target) else { return }
+        store.touch(items[target])
+        index = target
+    }
+}
+
+// MARK: - 播放页内核
+
+struct PlayerCore: View {
+    let item: PlayItem
+    let canPrev: Bool
+    let canNext: Bool
+    var onPrev: () -> Void
+    var onNext: () -> Void
+    var onClose: () -> Void
+
+    @EnvironmentObject private var store: AppStore
     @StateObject private var model: PlayerModel
+    @State private var gs = GestureState()
 
     @State private var showControls = true
     @State private var toast = ""
     @State private var showToast = false
-    @State private var lastTapDate = Date.distantPast
-    @State private var suppressSingleTap = false
+    @State private var toastToken = 0
     @State private var hideToken = 0
+    @State private var sleepTarget: Date?
 
-    init(item: PlayItem) {
+    init(item: PlayItem,
+         canPrev: Bool,
+         canNext: Bool,
+         onPrev: @escaping () -> Void,
+         onNext: @escaping () -> Void,
+         onClose: @escaping () -> Void) {
         self.item = item
+        self.canPrev = canPrev
+        self.canNext = canNext
+        self.onPrev = onPrev
+        self.onNext = onNext
+        self.onClose = onClose
         let url = URL(string: item.url) ?? URL(string: "https://127.0.0.1/")!
         _model = StateObject(wrappedValue: PlayerModel(url: url, title: item.title))
     }
@@ -271,14 +385,22 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            PlayerLayerView(model: model)
-                .ignoresSafeArea()
+            PlayerLayerView(model: model).ignoresSafeArea()
+
+            VolumeHost().frame(width: 1, height: 1)
 
             gestureLayer
 
-            if showControls {
-                controls
+            if showControls { controls }
+
+            if model.isBuffering && !model.failed {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .tint(.white)
+                    .scaleEffect(1.5)
             }
+
+            if model.failed { failureView }
 
             if showToast {
                 VStack {
@@ -289,22 +411,17 @@ struct PlayerScreen: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                         .background(Color.black.opacity(0.66), in: RoundedRectangle(cornerRadius: 10))
-                    Spacer()
+                        .padding(.bottom, 88)
                 }
-                .padding(.bottom, 74)
-                .transition(.opacity)
+                .allowsHitTesting(false)
             }
         }
         .statusBarHidden(!showControls)
-        .onAppear { start() }
-        .onDisappear { finish() }
+        .onAppear(perform: start)
+        .onDisappear(perform: finish)
         .onChange(of: model.failed) { bad in
-            if bad {
-                store.markFailed(item, true)
-                flash("加载失败：地址可能已失效")
-            } else {
-                store.markFailed(item, false)
-            }
+            store.markFailed(item, bad)
+            if bad { flash("这个源打不开，可能已失效") }
         }
         .onChange(of: Int(model.sliderValue)) { value in
             if !model.isLive, value > 5, value % 10 == 0 {
@@ -313,7 +430,7 @@ struct PlayerScreen: View {
         }
     }
 
-    // MARK: 手势层
+    // MARK: 手势
 
     private var gestureLayer: some View {
         GeometryReader { geo in
@@ -321,16 +438,11 @@ struct PlayerScreen: View {
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            handleChanged(value, width: geo.size.width)
+                        }
                         .onEnded { value in
-                            let dx = value.translation.width
-                            let dy = value.translation.height
-                            if abs(dx) < 12 && abs(dy) < 12 {
-                                handleTap(at: value.location, width: geo.size.width)
-                            } else if abs(dx) > abs(dy), abs(dx) > 40, !model.isLive {
-                                let delta = Double(dx / max(geo.size.width, 1)) * 240
-                                model.skip(delta)
-                                flashSlider(delta)
-                            }
+                            handleEnded(value, width: geo.size.width)
                         }
                 )
                 .onLongPressGesture(minimumDuration: 0.35, maximumDistance: 24) {
@@ -345,21 +457,96 @@ struct PlayerScreen: View {
         }
     }
 
+    private func handleChanged(_ value: DragGesture.Value, width: CGFloat) {
+        let dx = value.translation.width
+        let dy = value.translation.height
+        if abs(dx) < 6 && abs(dy) < 6 { return }
+
+        if abs(dy) > abs(dx) {
+            if gs.mode == 0 {
+                gs.mode = value.startLocation.x < width / 2 ? 1 : 2
+                gs.startBrightness = UIScreen.main.brightness
+                gs.startVolume = VolumeManager.shared.current
+                withAnimation(.easeInOut(duration: 0.12)) { showControls = false }
+            }
+            let delta = Float(-dy / 260)
+            if gs.mode == 1 {
+                let b = min(1, max(0, gs.startBrightness + CGFloat(delta)))
+                UIScreen.main.brightness = b
+                toast = "亮度 \(Int(b * 100))%"
+            } else {
+                let v = min(1, max(0, gs.startVolume + delta))
+                VolumeManager.shared.set(v)
+                toast = "音量 \(Int(v * 100))%"
+            }
+            showToastNow()
+        } else if gs.mode == 0 && !model.isLive && abs(dx) > 8 {
+            let target = max(0, min(model.duration - 1, model.sliderValue + Double(dx / max(width, 1)) * 240))
+            model.setScrub(target)
+            toast = "跳到 \(formatTime(target))"
+            showToastNow()
+        }
+    }
+
+    private func handleEnded(_ value: DragGesture.Value, width: CGFloat) {
+        let dx = value.translation.width
+        let dy = value.translation.height
+        if abs(dx) < 12 && abs(dy) < 12 {
+            handleTap(at: value.location, width: width)
+        } else if gs.mode == 0 {
+            model.commitScrub()
+        }
+        gs.reset()
+        scheduleToastHide()
+    }
+
+    private func handleTap(at point: CGPoint, width: CGFloat) {
+        let now = Date()
+        if now.timeIntervalSince(gs.lastTap) < 0.32 {
+            gs.suppressTap = true
+            gs.lastTap = .distantPast
+            if point.x < width * 0.3 {
+                model.skip(-10)
+                flash("-10 秒")
+            } else if point.x > width * 0.7 {
+                model.skip(10)
+                flash("+10 秒")
+            } else {
+                model.togglePlay()
+            }
+            scheduleHide()
+            return
+        }
+        gs.lastTap = now
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+            if !gs.suppressTap {
+                withAnimation(.easeInOut(duration: 0.18)) { showControls.toggle() }
+                if showControls { scheduleHide() }
+            }
+            gs.suppressTap = false
+        }
+    }
+
     // MARK: 控制条
 
     private var controls: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button {
-                    close()
-                } label: {
-                    icon("xmark", size: 14)
-                }
+            HStack(spacing: 7) {
+                Button { close() } label: { icon("xmark", size: 13) }
+
                 Text(item.title)
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
+
                 Spacer(minLength: 0)
+
+                if canPrev {
+                    Button { onPrev() } label: { icon("backward.end.fill", size: 10) }
+                }
+                if canNext {
+                    Button { onNext() } label: { icon("forward.end.fill", size: 10) }
+                }
 
                 Menu {
                     ForEach(speeds, id: \.self) { value in
@@ -377,19 +564,26 @@ struct PlayerScreen: View {
                     Button("填充屏幕") { model.setGravity(.resizeAspectFill) }
                     Button("拉伸铺满") { model.setGravity(.resize) }
                 } label: {
-                    icon("aspectratio", size: 15)
+                    icon("aspectratio", size: 13)
+                }
+
+                Menu {
+                    Button("关闭定时") { setSleep(0) }
+                    Button("15 分钟后暂停") { setSleep(15) }
+                    Button("30 分钟后暂停") { setSleep(30) }
+                    Button("60 分钟后暂停") { setSleep(60) }
+                } label: {
+                    icon(sleepTarget == nil ? "moon.zzz" : "moon.zzz.fill", size: 13)
                 }
 
                 if model.canUsePiP {
-                    Button {
-                        model.togglePiP()
-                    } label: {
-                        icon("pip", size: 15)
-                    }
+                    Button { model.togglePiP() } label: { icon("pip", size: 13) }
                 }
+
+                AirPlayButton().frame(width: 28, height: 28)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
 
             Spacer()
 
@@ -413,25 +607,20 @@ struct PlayerScreen: View {
 
                 HStack {
                     Text(formatTime(model.sliderValue))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.85))
                     Spacer()
                     Text(formatTime(model.duration))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.85))
                 }
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.85))
             } else {
-                Text("直播")
+                Text("直播中")
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.7))
             }
 
-            HStack(spacing: 40) {
-                Button {
-                    model.skip(-15)
-                    flash("-15 秒")
-                } label: {
-                    icon("gobackward.15", size: 22)
+            HStack(spacing: 26) {
+                if !model.isLive {
+                    Button { model.skip(-15); flash("-15 秒") } label: { icon("gobackward.15", size: 20) }
                 }
 
                 Button {
@@ -441,26 +630,48 @@ struct PlayerScreen: View {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 30))
                         .foregroundStyle(.white)
-                        .frame(width: 60, height: 60)
+                        .frame(width: 58, height: 58)
                 }
 
-                Button {
-                    model.skip(15)
-                    flash("+15 秒")
-                } label: {
-                    icon("goforward.15", size: 22)
+                if !model.isLive {
+                    Button { model.skip(15); flash("+15 秒") } label: { icon("goforward.15", size: 20) }
                 }
             }
         }
         .padding(.horizontal, 20)
-        .padding(.bottom, 26)
+        .padding(.bottom, 24)
+    }
+
+    private var failureView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 28))
+                .foregroundStyle(.orange)
+            Text("这个源打不开")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("可能已失效或需要特殊网络环境")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 12) {
+                Button("重试") { model.retry() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.white.opacity(0.22))
+                Button("返回列表") { close() }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+            }
+            .padding(.top, 4)
+        }
+        .padding(22)
+        .background(Color.black.opacity(0.74), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func icon(_ name: String, size: CGFloat) -> some View {
         Image(systemName: name)
             .font(.system(size: size, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: 34, height: 34)
+            .frame(width: 32, height: 32)
             .background(Color.black.opacity(0.42), in: Circle())
     }
 
@@ -468,44 +679,55 @@ struct PlayerScreen: View {
         Text(text)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
             .background(Color.black.opacity(0.42), in: Capsule())
     }
 
-    // MARK: 交互
+    // MARK: 定时暂停
 
-    private func handleTap(at point: CGPoint, width: CGFloat) {
-        let now = Date()
-        if now.timeIntervalSince(lastTapDate) < 0.32 {
-            suppressSingleTap = true
-            lastTapDate = .distantPast
-            if point.x < width * 0.3 {
-                model.skip(-10)
-                flash("-10 秒")
-            } else if point.x > width * 0.7 {
-                model.skip(10)
-                flash("+10 秒")
-            } else {
-                model.togglePlay()
-            }
-            scheduleHide()
+    private func setSleep(_ minutes: Int) {
+        guard minutes > 0 else {
+            sleepTarget = nil
+            flash("已关闭定时暂停")
             return
         }
-        lastTapDate = now
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
-            if !suppressSingleTap {
-                toggleControls()
+        let target = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepTarget = target
+        flash("\(minutes) 分钟后自动暂停")
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(minutes) * 60) {
+            if let t = sleepTarget, abs(t.timeIntervalSince(target)) < 1 {
+                model.player.pause()
+                model.isPlaying = false
+                sleepTarget = nil
+                flash("定时已到，已暂停播放")
             }
-            suppressSingleTap = false
         }
     }
 
-    private func toggleControls() {
-        withAnimation(.easeInOut(duration: 0.18)) {
-            showControls.toggle()
+    // MARK: 提示
+
+    private func showToastNow() {
+        toastToken += 1
+        if !showToast {
+            withAnimation(.easeInOut(duration: 0.12)) { showToast = true }
         }
-        if showControls { scheduleHide() }
+    }
+
+    private func scheduleToastHide() {
+        toastToken += 1
+        let token = toastToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if token == toastToken {
+                withAnimation(.easeInOut(duration: 0.2)) { showToast = false }
+            }
+        }
+    }
+
+    private func flash(_ text: String) {
+        toast = text
+        showToastNow()
+        scheduleToastHide()
     }
 
     private func scheduleHide() {
@@ -518,12 +740,12 @@ struct PlayerScreen: View {
         }
     }
 
+    // MARK: 生命周期
+
     private func start() {
         let position = store.position(for: item)
         model.play(resumeAt: position)
-        if position > 5 {
-            flash("已续播到 \(formatTime(position))")
-        }
+        if position > 5 { flash("已续播到 \(formatTime(position))") }
         scheduleHide()
     }
 
@@ -536,20 +758,7 @@ struct PlayerScreen: View {
 
     private func close() {
         finish()
-        dismiss()
-    }
-
-    private func flash(_ text: String) {
-        toast = text
-        withAnimation(.easeInOut(duration: 0.15)) { showToast = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-            withAnimation(.easeInOut(duration: 0.2)) { showToast = false }
-        }
-    }
-
-    private func flashSlider(_ delta: Double) {
-        let sign = delta > 0 ? "+" : ""
-        flash("\(sign)\(Int(delta)) 秒")
+        onClose()
     }
 }
 
@@ -561,9 +770,7 @@ func formatTime(_ seconds: Double) -> String {
     let h = total / 3600
     let m = (total % 3600) / 60
     let s = total % 60
-    if h > 0 {
-        return String(format: "%d:%02d:%02d", h, m, s)
-    }
+    if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
     return String(format: "%02d:%02d", m, s)
 }
 

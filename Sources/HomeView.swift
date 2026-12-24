@@ -2,6 +2,12 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+struct PlaySession: Identifiable {
+    let id = UUID()
+    let items: [PlayItem]
+    let start: Int
+}
+
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
 
@@ -9,7 +15,7 @@ struct HomeView: View {
     @State private var query = ""
     @State private var showImportURL = false
     @State private var showFilePicker = false
-    @State private var playing: PlayItem?
+    @State private var session: PlaySession?
     @State private var status = ""
     @State private var errorText = ""
     @State private var showError = false
@@ -50,7 +56,7 @@ struct HomeView: View {
                 if !favoriteItems.isEmpty {
                     Section {
                         ForEach(favoriteItems) { item in
-                            row(item)
+                            row(item, in: favoriteItems)
                         }
                     } header: {
                         Text("收藏（\(favoriteItems.count)）")
@@ -60,7 +66,7 @@ struct HomeView: View {
                 ForEach(sections) { section in
                     Section {
                         ForEach(section.items) { item in
-                            row(item)
+                            row(item, in: section.items)
                         }
                     } header: {
                         Text("\(section.name)（\(section.items.count)）")
@@ -74,7 +80,7 @@ struct HomeView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(historyItems) { item in
-                        row(item)
+                        row(item, in: historyItems)
                     }
                     .onDelete { offsets in
                         let urls = Set(offsets.map { historyItems[$0].url })
@@ -121,8 +127,8 @@ struct HomeView: View {
             ) { result in
                 handleFile(result)
             }
-            .fullScreenCover(item: $playing) { item in
-                PlayerScreen(item: item)
+            .fullScreenCover(item: $session) { s in
+                PlayerScreen(items: s.items, startIndex: s.start)
                     .environmentObject(store)
             }
             .alert("提示", isPresented: $showError) {
@@ -177,10 +183,10 @@ struct HomeView: View {
         .padding(.vertical, 4)
     }
 
-    private func row(_ item: PlayItem) -> some View {
+    private func row(_ item: PlayItem, in list: [PlayItem]) -> some View {
         HStack(spacing: 10) {
             Button {
-                open(item)
+                open(item, in: list)
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "play.circle.fill")
@@ -226,9 +232,10 @@ struct HomeView: View {
 
     // MARK: - 动作
 
-    private func open(_ item: PlayItem) {
+    private func open(_ item: PlayItem, in list: [PlayItem]) {
         store.touch(item)
-        playing = item
+        let start = list.firstIndex(where: { $0.url == item.url }) ?? 0
+        session = PlaySession(items: list, start: start)
     }
 
     private func pasteAndPlay() {
@@ -262,7 +269,7 @@ struct HomeView: View {
             name = url.host ?? raw
         }
         let item = PlayItem(title: name, url: url.absoluteString)
-        open(item)
+        open(item, in: [item])
         urlText = ""
     }
 

@@ -685,7 +685,7 @@ struct HomeView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 VStack(spacing: 5) {
-                    ChannelLogo(item: item, tint: tint, side: 29, corner: 9)
+                    ChannelLogo(item: item, tint: tint)
                     Text(item.title)
                         .font(.system(size: 11))
                         .foregroundStyle(.primary)

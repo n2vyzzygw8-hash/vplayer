@@ -335,7 +335,7 @@ struct ProfileView: View {
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showImportURL) {
-                ImportURLView(onDone: { count, name in
+                ImportURLView(initialURL: nil, onDone: { count, name in
                     flash("已导入 \(count) 个（\(name)）")
                 })
             }

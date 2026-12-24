@@ -2,6 +2,45 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// 从复制文本里提取可用的 http/https 地址：
+/// 去掉零宽字符、首尾空格、复制时带进来的中文说明/括号标点；没写协议时自动补 https://
+enum URLSanitizer {
+    static func extract(_ raw: String) -> URL? {
+        let invisible: Set<UInt32> = [0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0xFEFF]
+        var s = String(raw.unicodeScalars.filter {
+            $0.value >= 0x20 && !invisible.contains($0.value)
+        })
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+
+        if let u = URL(string: s), let scheme = u.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            return u
+        }
+        // 从“地址 + 中文说明”这类混杂文本里抠出链接
+        if let r = s.range(of: #"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+"#,
+                           options: .regularExpression) {
+            var found = String(s[r])
+            while let last = found.last, ".,;:)）]】」'\"".contains(last) {
+                found.removeLast()
+            }
+            if let u = URL(string: found) { return u }
+        }
+        // 只复制了域名/路径的情况
+        if !s.contains(" ") && !s.contains("，") && !s.contains("。"),
+           let u = URL(string: "https://" + s) {
+            return u
+        }
+        return nil
+    }
+
+    /// 是不是 m3u 频道列表（.m3u，而非 .m3u8 单路流）
+    static func isPlaylist(_ url: URL) -> Bool {
+        let p = url.path.lowercased()
+        return p.hasSuffix(".m3u") || p.contains(".m3u?")
+    }
+}
+
 struct PlaySession: Identifiable {
     let id = UUID()
     let items: [PlayItem]
@@ -16,6 +55,7 @@ struct HomeView: View {
     @State private var selected = "全部"
     @State private var session: PlaySession?
     @State private var showImportURL = false
+    @State private var importInitial: String?
     @State private var showFilePicker = false
     @State private var toast = ""
     @State private var showToast = false
@@ -73,8 +113,8 @@ struct HomeView: View {
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationBarHidden(true)
             .onAppear { EPGStore.shared.load(items: store.activeItems) }
-            .sheet(isPresented: $showImportURL) {
-                ImportURLView(onDone: { count, name in
+            .sheet(isPresented: $showImportURL, onDismiss: { importInitial = nil }) {
+                ImportURLView(initialURL: importInitial, onDone: { count, name in
                     flash("已导入 \(count) 个（\(name)）")
                     selected = "全部"
                 })
@@ -581,20 +621,24 @@ struct HomeView: View {
     }
 
     private func pasteAndPlay() {
-        guard let s = UIPasteboard.general.string else {
+        guard let s = UIPasteboard.general.string, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             errorText = "剪贴板里没有可用的地址"
             showError = true
             return
         }
-        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            errorText = "剪贴板里不是可播放的 http/https 地址"
+        guard let url = URLSanitizer.extract(s) else {
+            errorText = "剪贴板里没识别到 http/https 地址，复制时请只保留链接本身"
             showError = true
             return
         }
+        // .m3u 是频道列表，不是单路视频：直接走导入
+        if URLSanitizer.isPlaylist(url) {
+            importInitial = url.absoluteString
+            showImportURL = true
+            return
+        }
         var name = url.lastPathComponent
-        if name.isEmpty || name.contains("?") { name = url.host ?? trimmed }
+        if name.isEmpty || name.contains("?") { name = url.host ?? url.absoluteString }
         let item = PlayItem(title: name, url: url.absoluteString)
         open(item, in: [item])
     }
@@ -651,9 +695,11 @@ struct ImportURLView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    var initialURL: String?
     var onDone: (Int, String) -> Void
 
     @State private var text = ""
+    @State private var pasted = ""
     @State private var loading = false
     @State private var message = ""
 
@@ -669,7 +715,7 @@ struct ImportURLView: View {
                 } header: {
                     Text("列表地址")
                 } footer: {
-                    Text("支持 #EXTM3U 格式，会按 group-title 自动分组成频道清单，并存为一份独立片单。")
+                    Text("支持 #EXTM3U 格式，会按 group-title 自动分组成频道清单，并存为一份独立片单。复制时带上了中文说明也能自动识别。")
                 }
 
                 Section {
@@ -682,13 +728,33 @@ struct ImportURLView: View {
                             if loading { ProgressView() }
                         }
                     }
-                    .disabled(text.isEmpty || loading)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading)
 
                     if !message.isEmpty {
                         Text(message)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                Section {
+                    TextEditor(text: $pasted)
+                        .frame(minHeight: 110)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("或直接粘贴列表内容")
+                } footer: {
+                    Text("如果手机网络打不开链接（如被运营商拦截），可在 Safari 里打开地址、全选复制内容，粘贴到这里直接解析，无需联网下载。")
+                }
+
+                Section {
+                    Button {
+                        parsePasted()
+                    } label: {
+                        Text("解析粘贴的内容")
+                    }
+                    .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading)
                 }
             }
             .navigationTitle("导入列表")
@@ -698,13 +764,21 @@ struct ImportURLView: View {
                     Button("关闭") { dismiss() }
                 }
             }
+            .onAppear {
+                if text.isEmpty, let initialURL { text = initialURL }
+            }
         }
     }
 
+    private func finishImport(_ items: [PlayItem], name: String) {
+        store.addList(name: name, items: items)
+        message = "已导入 \(items.count) 个频道"
+        onDone(items.count, name)
+    }
+
     private func load() {
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: raw) else {
-            message = "地址格式不对"
+        guard let url = URLSanitizer.extract(text) else {
+            message = "没识别到有效网址，请确认链接完整（以 http 或 https 开头）"
             return
         }
         loading = true
@@ -714,7 +788,8 @@ struct ImportURLView: View {
             do {
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 20
-                let (data, _) = try await URLSession.shared.data(for: request)
+                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await URLSession.shared.data(for: request)
                 let content = String(data: data, encoding: .utf8) ?? ""
 
                 await MainActor.run {
@@ -724,20 +799,35 @@ struct ImportURLView: View {
                         if items.isEmpty {
                             message = "列表解析结果为空，可能格式不支持"
                         } else {
-                            store.addList(name: url.lastPathComponent, items: items)
-                            message = "已导入 \(items.count) 个频道"
-                            onDone(items.count, url.lastPathComponent)
+                            let name = url.lastPathComponent.isEmpty ? (url.host ?? "导入列表") : url.lastPathComponent
+                            finishImport(items, name: name)
                         }
+                    } else if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+                        message = "服务器返回 \(http.statusCode)，该地址可能已失效或需要授权。可改用下方粘贴内容，或在 Safari 中打开后用「从文件导入」。"
                     } else {
-                        message = "这不是列表文件，回首页用「粘贴地址播放」直接打开即可"
+                        message = "这不是列表文件，若是单个播放地址请回首页用「粘贴地址播放」。"
                     }
                 }
             } catch {
                 await MainActor.run {
                     loading = false
-                    message = "加载失败：\(error.localizedDescription)"
+                    message = "加载失败：\(error.localizedDescription)。可能是当前网络打不开该地址，可改用下方「粘贴列表内容」，或在 Safari 下载后用「从文件导入」。"
                 }
             }
         }
+    }
+
+    private func parsePasted() {
+        let content = pasted
+        guard content.contains("#EXTM3U") || content.contains("#EXTINF") else {
+            message = "粘贴的内容里没有识别到频道列表（应包含 #EXTINF 行）"
+            return
+        }
+        let items = PlaylistParser.parse(content, baseURL: URL(string: "https://import.local/playlist.m3u")!)
+        guard !items.isEmpty else {
+            message = "解析结果为空，请确认是完整的 m3u 文本"
+            return
+        }
+        finishImport(items, name: "粘贴的列表")
     }
 }

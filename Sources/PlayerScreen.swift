@@ -531,7 +531,7 @@ struct PlayerCore: View {
 
     private var controls: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Button { close() } label: { icon("xmark", size: 13) }
 
                 Text(item.title)
@@ -539,7 +539,7 @@ struct PlayerCore: View {
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
 
                 if canPrev {
                     Button { onPrev() } label: { icon("backward.end.fill", size: 10) }
@@ -560,30 +560,32 @@ struct PlayerCore: View {
                 }
 
                 Menu {
-                    Button("适应屏幕") { model.setGravity(.resizeAspect) }
-                    Button("填充屏幕") { model.setGravity(.resizeAspectFill) }
-                    Button("拉伸铺满") { model.setGravity(.resize) }
+                    Menu("画面比例") {
+                        Button("适应屏幕") { model.setGravity(.resizeAspect) }
+                        Button("填充屏幕") { model.setGravity(.resizeAspectFill) }
+                        Button("拉伸铺满") { model.setGravity(.resize) }
+                    }
+                    Menu("定时暂停") {
+                        Button("关闭") { setSleep(0) }
+                        Button("15 分钟") { setSleep(15) }
+                        Button("30 分钟") { setSleep(30) }
+                        Button("60 分钟") { setSleep(60) }
+                    }
+                    if model.canUsePiP {
+                        Button("画中画") { model.togglePiP() }
+                    }
+                    Button("复制播放地址") {
+                        UIPasteboard.general.string = item.url
+                        flash("地址已复制")
+                    }
                 } label: {
-                    icon("aspectratio", size: 13)
+                    icon("ellipsis", size: 13)
                 }
 
-                Menu {
-                    Button("关闭定时") { setSleep(0) }
-                    Button("15 分钟后暂停") { setSleep(15) }
-                    Button("30 分钟后暂停") { setSleep(30) }
-                    Button("60 分钟后暂停") { setSleep(60) }
-                } label: {
-                    icon(sleepTarget == nil ? "moon.zzz" : "moon.zzz.fill", size: 13)
-                }
-
-                if model.canUsePiP {
-                    Button { model.togglePiP() } label: { icon("pip", size: 13) }
-                }
-
-                AirPlayButton().frame(width: 28, height: 28)
+                AirPlayButton().frame(width: 30, height: 30)
             }
             .padding(.horizontal, 10)
-            .padding(.top, 6)
+            .padding(.top, 4)
 
             Spacer()
 

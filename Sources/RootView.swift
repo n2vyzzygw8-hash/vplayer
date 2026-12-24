@@ -93,14 +93,7 @@ struct ChannelTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(spacing: 5) {
-                Text(LogoKit.badge(item.title))
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(tintColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 2)
-                    .frame(width: 29, height: 29)
-                    .background(tintColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                ChannelLogo(item: item, tint: tintColor, side: 29, corner: 9)
                 Text(item.title)
                     .font(.system(size: 11))
                     .foregroundStyle(.primary)
@@ -111,6 +104,19 @@ struct ChannelTile: View {
             .padding(.horizontal, 6)
             .padding(.top, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if item.lineCount > 1 {
+                HStack {
+                    Text("\(item.lineCount) 线")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1.5)
+                        .background(Color.green.opacity(0.9), in: Capsule())
+                        .padding(4)
+                    Spacer()
+                }
+            }
 
             if failed {
                 HStack {
@@ -459,6 +465,10 @@ struct ProfileView: View {
                 .font(.headline)
                 .padding(.top, 24)
 
+            Text(lastCheckText())
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
             if checker.total > 0 {
                 ProgressView(value: checker.total == 0 ? 0 : Double(checker.finished) / Double(checker.total))
                     .tint(.green)
@@ -530,6 +540,13 @@ struct ProfileView: View {
             }
         }
         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func lastCheckText() -> String {
+        guard let last = HealthChecker.lastCheck else { return "还没检测过" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M月d日 HH:mm"
+        return "上次检测：" + formatter.string(from: last)
     }
 
     private func row(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {

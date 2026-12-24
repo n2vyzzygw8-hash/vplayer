@@ -685,14 +685,7 @@ struct HomeView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 VStack(spacing: 5) {
-                    Text(LogoKit.badge(item.title))
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(tint)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .padding(.horizontal, 2)
-                        .frame(width: 29, height: 29)
-                        .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    ChannelLogo(item: item, tint: tint, side: 29, corner: 9)
                     Text(item.title)
                         .font(.system(size: 11))
                         .foregroundStyle(.primary)
@@ -703,6 +696,19 @@ struct HomeView: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if item.lineCount > 1 {
+                    HStack {
+                        Text("\(item.lineCount) 线")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1.5)
+                            .background(Color.green.opacity(0.9), in: Capsule())
+                            .padding(4)
+                        Spacer()
+                    }
+                }
 
                 if store.isFailed(item) {
                     HStack {

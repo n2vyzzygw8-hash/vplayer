@@ -74,11 +74,14 @@ final class PlayerModel: ObservableObject {
     @Published var gravity: AVLayerVideoGravity = .resizeAspect
     @Published var failed = false
     @Published var reconnecting = false
+    /// 当前使用的线路下标（0 开始），换线路时界面提示用
+    @Published var lineIndex = 0
 
     private static let rateKey = "vplayer.rate"
     private var retries = 0
 
-    private let url: URL
+    /// 同一频道的所有线路，主线路在前
+    private let urls: [URL]
     private var timeObserver: Any?
     private var pip: AVPictureInPictureController?
     private var scrubbing = false
@@ -91,11 +94,18 @@ final class PlayerModel: ObservableObject {
     private var rebuildCount = 0
     private var rebuilding = false
 
-    init(url: URL, title: String, subtitle: String = "") {
-        self.url = url
+    var lineCount: Int { urls.count }
+
+    private var currentURL: URL {
+        urls[min(max(lineIndex, 0), urls.count - 1)]
+    }
+
+    init(urls: [URL], title: String, subtitle: String = "") {
+        let valid = urls.isEmpty ? [URL(string: "https://127.0.0.1/")!] : urls
+        self.urls = valid
         self.title = title
         self.subtitle = subtitle
-        let asset = AVURLAsset(url: url)
+        let asset = AVURLAsset(url: valid[0])
         let item = AVPlayerItem(asset: asset)
         // 多缓存一些分片，弱网抖动时不容易一卡一卡
         item.preferredForwardBufferDuration = 20
@@ -268,13 +278,38 @@ final class PlayerModel: ObservableObject {
             if rebuildCount < 3 {
                 rebuildCount += 1
                 rebuildItem()
+            } else if switchToNextLine() {
+                // 这条线路实在不行，换备用线路再试
             } else {
-                // 多次重建仍持续卡顿，给出失败页而不是无限转圈
+                // 所有线路都不行，给出失败页而不是无限转圈
                 isBuffering = false
                 reconnecting = false
                 failed = true
             }
         }
+    }
+
+    /// 换到下一条备用线路；没有备用线路返回 false
+    @discardableResult
+    private func switchToNextLine() -> Bool {
+        guard lineIndex + 1 < urls.count else { return false }
+        lineIndex += 1
+        retries = 0
+        rebuildCount = 0
+        failed = false
+        rebuildItem()
+        return true
+    }
+
+    /// 手动切线路（线路 1 开始）
+    func switchLine(_ index: Int) {
+        let target = min(max(index, 0), urls.count - 1)
+        guard target != lineIndex else { return }
+        lineIndex = target
+        retries = 0
+        rebuildCount = 0
+        failed = false
+        rebuildItem()
     }
 
     private func rebuildItem() {
@@ -284,10 +319,11 @@ final class PlayerModel: ObservableObject {
         stallSince = nil
         let resume = player.currentTime()
         let wasLive = isLive
+        let target = currentURL
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self else { return }
-            let asset = AVURLAsset(url: self.url)
+            let asset = AVURLAsset(url: target)
             let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 20
             item.automaticallyWaitsToMinimizeStalling = true
@@ -324,12 +360,14 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    /// 断流先重建播放项重连 3 次，实在不行才报失败
+    /// 断流先重建播放项重连 3 次，再换备用线路，实在不行才报失败
     private func handleFailure() {
         guard !failed, !rebuilding else { return }
         if retries < 3 {
             retries += 1
             rebuildItem()
+        } else if switchToNextLine() {
+            // 换备用线路重试
         } else {
             reconnecting = false
             failed = true
@@ -432,6 +470,8 @@ struct PlayerScreen: View {
             item: current,
             canPrev: index > 0,
             canNext: index < items.count - 1,
+            prevTitle: index > 0 ? items[index - 1].title : "",
+            nextTitle: index < items.count - 1 ? items[index + 1].title : "",
             onPrev: { switchChannel(index - 1) },
             onNext: { switchChannel(index + 1) },
             onClose: { dismiss() }
@@ -452,6 +492,8 @@ struct PlayerCore: View {
     let item: PlayItem
     let canPrev: Bool
     let canNext: Bool
+    var prevTitle: String = ""
+    var nextTitle: String = ""
     var onPrev: () -> Void
     var onNext: () -> Void
     var onClose: () -> Void
@@ -470,18 +512,22 @@ struct PlayerCore: View {
     init(item: PlayItem,
          canPrev: Bool,
          canNext: Bool,
+         prevTitle: String = "",
+         nextTitle: String = "",
          onPrev: @escaping () -> Void,
          onNext: @escaping () -> Void,
          onClose: @escaping () -> Void) {
         self.item = item
         self.canPrev = canPrev
         self.canNext = canNext
+        self.prevTitle = prevTitle
+        self.nextTitle = nextTitle
         self.onPrev = onPrev
         self.onNext = onNext
         self.onClose = onClose
-        let url = URL(string: item.url) ?? URL(string: "https://127.0.0.1/")!
+        let urls = item.allUrls.compactMap { URL(string: $0) }
         let program = EPGStore.shared.current(for: item)?.title ?? ""
-        _model = StateObject(wrappedValue: PlayerModel(url: url, title: item.title, subtitle: program))
+        _model = StateObject(wrappedValue: PlayerModel(urls: urls, title: item.title, subtitle: program))
     }
 
     private let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -540,6 +586,11 @@ struct PlayerCore: View {
                 store.setPosition(Double(value), total: model.duration, for: item)
             }
         }
+        .onChange(of: model.lineIndex) { index in
+            if index > 0 {
+                flash("已切到线路 \(index + 1)/\(model.lineCount)")
+            }
+        }
     }
 
     // MARK: 手势
@@ -576,11 +627,31 @@ struct PlayerCore: View {
 
         if abs(dy) > abs(dx) {
             if gs.mode == 0 {
-                gs.mode = value.startLocation.x < width / 2 ? 1 : 2
+                // 左三分之一调亮度，右三分之一调音量，中间三分之一上下滑换台
+                let x = value.startLocation.x
+                if x < width / 3 {
+                    gs.mode = 1
+                } else if x > width * 2 / 3 {
+                    gs.mode = 2
+                } else {
+                    gs.mode = 3
+                }
                 gs.startBrightness = UIScreen.main.brightness
                 gs.startVolume = VolumeManager.shared.current
                 withAnimation(.easeInOut(duration: 0.12)) { showControls = false }
             }
+
+            if gs.mode == 3 {
+                guard abs(dy) > 60 else { return }
+                if dy < 0 {
+                    toast = canNext ? "松手切到「\(nextTitle)」" : "已经是最后一台"
+                } else {
+                    toast = canPrev ? "松手切到「\(prevTitle)」" : "已经是第一台"
+                }
+                showToastNow()
+                return
+            }
+
             let delta = Float(-dy / 260)
             if gs.mode == 1 {
                 let b = min(1, max(0, gs.startBrightness + CGFloat(delta)))
@@ -605,6 +676,12 @@ struct PlayerCore: View {
         let dy = value.translation.height
         if abs(dx) < 12 && abs(dy) < 12 {
             handleTap(at: value.location, width: width)
+        } else if gs.mode == 3 {
+            if dy < -60, canNext {
+                onNext()
+            } else if dy > 60, canPrev {
+                onPrev()
+            }
         } else if gs.mode == 0 {
             model.commitScrub()
         }
@@ -672,6 +749,18 @@ struct PlayerCore: View {
                 }
 
                 Menu {
+                    if item.lineCount > 1 {
+                        Menu("切换线路") {
+                            ForEach(0..<item.lineCount, id: \.self) { idx in
+                                Button {
+                                    model.switchLine(idx)
+                                    flash("切到线路 \(idx + 1)")
+                                } label: {
+                                    Text(idx == model.lineIndex ? "✓ 线路 \(idx + 1)" : "线路 \(idx + 1)")
+                                }
+                            }
+                        }
+                    }
                     Menu("画面比例") {
                         Button("适应屏幕") { model.setGravity(.resizeAspect) }
                         Button("填充屏幕") { model.setGravity(.resizeAspectFill) }
@@ -727,13 +816,28 @@ struct PlayerCore: View {
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.85))
             } else {
-                Text("直播中")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.7))
+                HStack(spacing: 6) {
+                    Text("直播中")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.7))
+                    if model.lineCount > 1 {
+                        Text("· 线路 \(model.lineIndex + 1)/\(model.lineCount)")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                }
             }
 
             HStack(spacing: 26) {
-                if !model.isLive {
+                if model.isLive {
+                    Button {
+                        if canPrev { onPrev() }
+                    } label: {
+                        icon("backward.end.fill", size: 18)
+                            .opacity(canPrev ? 1 : 0.3)
+                    }
+                    .disabled(!canPrev)
+                } else {
                     Button { model.skip(-15); flash("-15 秒") } label: { icon("gobackward.15", size: 20) }
                 }
 
@@ -747,7 +851,15 @@ struct PlayerCore: View {
                         .frame(width: 58, height: 58)
                 }
 
-                if !model.isLive {
+                if model.isLive {
+                    Button {
+                        if canNext { onNext() }
+                    } label: {
+                        icon("forward.end.fill", size: 18)
+                            .opacity(canNext ? 1 : 0.3)
+                    }
+                    .disabled(!canNext)
+                } else {
                     Button { model.skip(15); flash("+15 秒") } label: { icon("goforward.15", size: 20) }
                 }
             }

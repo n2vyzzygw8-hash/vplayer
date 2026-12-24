@@ -7,6 +7,23 @@ struct PlayItem: Identifiable, Codable, Hashable {
     var url: String
     var group: String = ""
     var addedAt: Date = Date()
+    /// 台标地址（m3u 的 tvg-logo）
+    var logo: String? = nil
+    /// 同名频道的备用线路，主线路打不开时自动切换
+    var altUrls: [String]? = nil
+
+    /// 全部可用线路：主线路在前
+    var allUrls: [String] {
+        var list = [url]
+        if let alt = altUrls {
+            for u in alt where !u.isEmpty && u != url && !list.contains(u) {
+                list.append(u)
+            }
+        }
+        return list
+    }
+
+    var lineCount: Int { allUrls.count }
 }
 
 /// 一份片单：内置频道，或用户导入的 m3u
@@ -168,8 +185,8 @@ final class AppStore: ObservableObject {
     }
 
     private func seedIfNeeded() {
-        // v3：内置列表整体替换为 zbds 直播 m3u（323 台），老版本用户也会覆盖旧内置频道
-        let flag = "vplayer.seeded.v3"
+        // v4：内置列表按同名合线、补上台标地址，老用户也会覆盖旧内置频道
+        let flag = "vplayer.seeded.v4"
         guard !UserDefaults.standard.bool(forKey: flag) else { return }
         UserDefaults.standard.set(true, forKey: flag)
         _ = loadSeed()

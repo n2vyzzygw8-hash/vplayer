@@ -9,6 +9,13 @@ final class HealthChecker: ObservableObject {
     @Published private(set) var badCount = 0
     @Published private(set) var summary = ""
 
+    static let lastKey = "vplayer.health.lastCheck"
+
+    static var lastCheck: Date? {
+        let t = UserDefaults.standard.double(forKey: lastKey)
+        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+
     private var queue: OperationQueue?
 
     func run(items: [PlayItem], store: AppStore, completion: ((Int) -> Void)? = nil) {
@@ -20,7 +27,8 @@ final class HealthChecker: ObservableObject {
         summary = "正在检测 \(items.count) 个频道…"
 
         let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 6
+        // 源站大多是直连分片，12 路并发 + 3.5 秒超时，323 个台一分钟内跑完
+        queue.maxConcurrentOperationCount = 12
         queue.qualityOfService = .utility
         self.queue = queue
 
@@ -54,6 +62,7 @@ final class HealthChecker: ObservableObject {
                 for item in items where !badItems.contains(where: { $0.url == item.url }) {
                     store.markFailed(item, false)
                 }
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastKey)
                 self.running = false
                 self.queue = nil
                 self.summary = badItems.isEmpty
@@ -75,7 +84,8 @@ final class HealthChecker: ObservableObject {
     static func probe(_ raw: String) -> Bool {
         guard let url = URL(string: raw) else { return false }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 8
+        request.timeoutInterval = 3.5
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpMethod = "GET"
         request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
         request.setValue("VLC/3.0 LibVLC/3.0", forHTTPHeaderField: "User-Agent")
@@ -89,7 +99,7 @@ final class HealthChecker: ObservableObject {
             semaphore.signal()
         }
         task.resume()
-        _ = semaphore.wait(timeout: .now() + 9)
+        _ = semaphore.wait(timeout: .now() + 4.2)
         task.cancel()
         return ok
     }

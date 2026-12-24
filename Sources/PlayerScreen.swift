@@ -425,7 +425,7 @@ struct PlayerCore: View {
         }
         .onChange(of: Int(model.sliderValue)) { value in
             if !model.isLive, value > 5, value % 10 == 0 {
-                store.setPosition(Double(value), for: item)
+                store.setPosition(Double(value), total: model.duration, for: item)
             }
         }
     }
@@ -753,7 +753,7 @@ struct PlayerCore: View {
 
     private func finish() {
         if !model.isLive {
-            store.setPosition(model.sliderValue, for: item)
+            store.setPosition(model.sliderValue, total: model.duration, for: item)
         }
         model.player.pause()
     }

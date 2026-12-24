@@ -58,6 +58,10 @@ struct HomeView: View {
         return store.items(in: selected, query: query)
     }
 
+    private var continueItems: [PlayItem] {
+        Array(store.history.filter { store.position(for: $0) > 5 }.prefix(6))
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -231,28 +235,35 @@ struct HomeView: View {
 
     private var content: some View {
         ZStack(alignment: .bottom) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
                     if selected == "全部" {
+                        if !continueItems.isEmpty {
+                            continueSection
+                        }
+                        if !store.favorites.isEmpty {
+                            favoritesSection
+                        }
                         if sections.isEmpty {
                             emptyView
                         } else {
                             ForEach(sections) { section in
-                                groupBlock(section.name, section.items)
+                                groupSection(section)
                             }
                         }
                     } else if currentItems.isEmpty {
                         emptyView
                     } else {
+                        sectionTitle(selected, currentItems.count, showMore: false)
                         LazyVGrid(columns: columns, spacing: 10) {
                             ForEach(currentItems) { item in
                                 card(item, group: selected)
                             }
                         }
+                        .padding(.horizontal, 16)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 2)
+                .padding(.top, 4)
                 .padding(.bottom, 34)
             }
 
@@ -269,6 +280,130 @@ struct HomeView: View {
         }
     }
 
+    private var continueSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("接着看")
+                .font(.headline)
+                .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(continueItems) { item in
+                        heroCard(item)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private var favoritesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("我的收藏").font(.headline)
+                Text("\(store.favorites.count)").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(store.match(store.favorites, query: query)) { item in
+                        card(item, group: item.group)
+                            .frame(width: 106)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func groupSection(_ section: GroupSection) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(section.name, section.items.count, showMore: section.items.count > 6)
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(Array(section.items.prefix(6))) { item in
+                    card(item, group: section.name)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func sectionTitle(_ name: String, _ count: Int, showMore: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(tintFor(name))
+                .frame(width: 6, height: 6)
+            Text(name).font(.headline)
+            Text("\(count)").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if showMore {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.12)) { selected = name }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("查看全部").font(.caption)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func heroCard(_ item: PlayItem) -> some View {
+        let tint = tintFor(item.group)
+        let ratio = store.progress(for: item)
+        return Button {
+            open(item, in: continueItems)
+        } label: {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.95), tint.opacity(0.55)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.06), Color.black.opacity(0.22)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 4) {
+                        Circle().fill(.white.opacity(0.92)).frame(width: 5, height: 5)
+                        Text("继续播放")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                    Spacer()
+                    Text(item.title)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer().frame(height: 10)
+                    Capsule()
+                        .fill(.white.opacity(0.3))
+                        .frame(height: 3)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(.white).frame(width: 182 * ratio, height: 3)
+                        }
+                }
+                .padding(11)
+            }
+            .frame(width: 206, height: 116)
+        }
+        .buttonStyle(.plain)
+    }
+
     private var emptyView: some View {
         VStack(spacing: 10) {
             Image(systemName: "rectangle.stack")
@@ -282,68 +417,64 @@ struct HomeView: View {
         .padding(.top, 60)
     }
 
-    private func groupBlock(_ name: String, _ items: [PlayItem]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(name)
-                    .font(.headline)
-                Text("\(items.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(items) { item in
-                    card(item, group: name)
-                }
-            }
-        }
-    }
-
     private func card(_ item: PlayItem, group: String) -> some View {
         let tint = tintFor(group.isEmpty ? item.group : group)
         return Button {
             open(item, in: currentItems)
         } label: {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.16), tint.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(Color(.systemBackground))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(tint.opacity(0.15), lineWidth: 1)
+                            .stroke(Color.primary.opacity(0.05), lineWidth: 1)
                     )
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(tint.opacity(0.85))
+                            .frame(height: 3)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                Text(item.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(tint.opacity(0.95))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.82)
-                    .padding(.horizontal, 7)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 5) {
+                    Image(systemName: iconFor(group.isEmpty ? item.group : group, title: item.title))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 29, height: 29)
+                        .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Text(item.title)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.82)
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if store.isFailed(item) {
-                    Text("失效")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Color.red, in: Capsule())
-                        .padding(5)
+                    HStack {
+                        Spacer()
+                        Text("失效")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.red, in: Capsule())
+                            .padding(5)
+                    }
                 } else if store.isFavorite(item) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.orange)
-                        .padding(5)
+                    HStack {
+                        Spacer()
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.orange)
+                            .padding(5)
+                    }
                 }
             }
-            .frame(height: 84)
+            .frame(height: 88)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -368,6 +499,27 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    private func iconFor(_ group: String, title: String) -> String {
+        if title.contains("电影") || title.contains("影视") { return "film" }
+        if title.contains("电视剧") { return "tv.and.mediabox" }
+        if title.contains("纪录") { return "camera" }
+        if title.contains("新闻") { return "newspaper" }
+        if title.contains("体育") { return "sportscourt" }
+        if title.contains("少儿") || title.contains("动画") { return "face.smiling" }
+        if title.contains("卫视") { return "tv" }
+        if title.contains("音乐") { return "music.note" }
+        if group.contains("央视") { return "dot.radiowaves.left.and.right" }
+        if group.contains("卫视") { return "tv" }
+        if group.contains("城市") { return "building.2" }
+        if group.contains("影视") { return "film" }
+        if group.contains("纪录") { return "camera" }
+        if group.contains("少儿") { return "face.smiling" }
+        if group.contains("体育") { return "sportscourt" }
+        if group.contains("港澳") { return "globe.asia.australia" }
+        if group.contains("国际") { return "globe" }
+        return "play.rectangle"
     }
 
     // MARK: 小部件

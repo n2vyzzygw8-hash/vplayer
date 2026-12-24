@@ -26,6 +26,7 @@ struct StoreSnapshot: Codable {
     var history: [PlayItem] = []
     var favorites: [PlayItem] = []
     var resume: [String: Double] = [:]
+    var durations: [String: Double]?
     var failed: [String] = []
 }
 
@@ -46,6 +47,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var history: [PlayItem] = []
     @Published private(set) var favorites: [PlayItem] = []
     @Published private(set) var resume: [String: Double] = [:]
+    @Published private(set) var durations: [String: Double] = [:]
     @Published private(set) var failed: Set<String> = []
 
     private let key = "vplayer.store.v3"
@@ -171,11 +173,22 @@ final class AppStore: ObservableObject {
         resume[item.url] ?? 0
     }
 
-    func setPosition(_ seconds: Double, for item: PlayItem) {
-        guard seconds > 5 else { return }
-        if let old = resume[item.url], abs(old - seconds) < 0.5 { return }
+    func setPosition(_ seconds: Double, total: Double = 0, for item: PlayItem) {
+        if total > 1 { durations[item.url] = total }
+        guard seconds > 5 else { save(); return }
+        if let old = resume[item.url], abs(old - seconds) < 0.5 { save(); return }
         resume[item.url] = seconds
         save()
+    }
+
+    func duration(for item: PlayItem) -> Double {
+        durations[item.url] ?? 0
+    }
+
+    func progress(for item: PlayItem) -> Double {
+        let total = duration(for: item)
+        guard total > 1 else { return 0 }
+        return min(1, max(0, position(for: item) / total))
     }
 
     // MARK: 失效标记
@@ -239,6 +252,7 @@ final class AppStore: ObservableObject {
         history = snap.history
         favorites = snap.favorites
         resume = snap.resume
+        durations = snap.durations ?? [:]
         failed = Set(snap.failed)
     }
 
@@ -249,6 +263,7 @@ final class AppStore: ObservableObject {
             history: history,
             favorites: favorites,
             resume: resume,
+            durations: durations,
             failed: Array(failed)
         )
         if let data = try? JSONEncoder().encode(snap) {

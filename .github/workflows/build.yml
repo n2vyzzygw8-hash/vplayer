@@ -7,7 +7,11 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,7 +46,7 @@ jobs:
           set -e
           APP_PATH=$(find build -name "VPlayer.app" -type d -maxdepth 5 | head -n 1)
           echo "App: $APP_PATH"
-          if [ -z "$APP_PATH" ]; then echo "build 产物没找到"; exit 1; fi
+          test -n "$APP_PATH"
           rm -rf out && mkdir -p out/Payload
           cp -R "$APP_PATH" out/Payload/
           cd out
@@ -52,6 +56,6 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: VPlayer-unsigned-ipa
+          name: VPlayer-unsigned-ipa-${{ matrix.os }}
           path: out/VPlayer-unsigned.ipa
           retention-days: 30

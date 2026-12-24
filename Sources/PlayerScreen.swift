@@ -78,16 +78,30 @@ final class PlayerModel: ObservableObject {
     private static let rateKey = "vplayer.rate"
     private var retries = 0
 
+    private let url: URL
     private var timeObserver: Any?
     private var pip: AVPictureInPictureController?
     private var scrubbing = false
     private var boostRestore: Float?
 
+    // 卡顿看门狗
+    private var stallSince: Date?
+    private var startedAt: Date?
+    private var lastLive = false
+    private var rebuildCount = 0
+    private var rebuilding = false
+
     init(url: URL, title: String, subtitle: String = "") {
+        self.url = url
         self.title = title
         self.subtitle = subtitle
         let asset = AVURLAsset(url: url)
-        self.player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        let item = AVPlayerItem(asset: asset)
+        // 多缓存一些分片，弱网抖动时不容易一卡一卡
+        item.preferredForwardBufferDuration = 20
+        item.automaticallyWaitsToMinimizeStalling = true
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+        self.player = AVPlayer(playerItem: item)
         let saved = UserDefaults.standard.float(forKey: PlayerModel.rateKey)
         if saved >= 0.5 && saved <= 2 { rate = saved }
         configureAudio()
@@ -104,6 +118,10 @@ final class PlayerModel: ObservableObject {
 
     func play(resumeAt: Double) {
         retries = 0
+        rebuildCount = 0
+        rebuilding = false
+        stallSince = nil
+        startedAt = Date()
         player.defaultRate = rate
         player.play()
         isPlaying = true
@@ -173,6 +191,10 @@ final class PlayerModel: ObservableObject {
 
     func retry() {
         retries = 0
+        rebuildCount = 0
+        rebuilding = false
+        stallSince = nil
+        startedAt = Date()
         reconnecting = false
         failed = false
         isBuffering = true
@@ -226,6 +248,63 @@ final class PlayerModel: ObservableObject {
                 self.sliderValue = time.seconds
             }
             self.isBuffering = (self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+            self.handleStall()
+        }
+    }
+
+    /// 卡顿看门狗：连续 6 秒处于等待缓冲且没有恢复，就重建播放项重新拉流
+    private func handleStall() {
+        guard player.timeControlStatus == .waitingToPlayAtSpecifiedRate else {
+            stallSince = nil
+            return
+        }
+        let now = Date()
+        if let started = startedAt, now.timeIntervalSince(started) < 8 { return }
+        guard stallSince != nil else {
+            stallSince = now
+            return
+        }
+        if let since = stallSince, now.timeIntervalSince(since) >= 6, !rebuilding {
+            if rebuildCount < 3 {
+                rebuildCount += 1
+                rebuildItem()
+            } else {
+                // 多次重建仍持续卡顿，给出失败页而不是无限转圈
+                isBuffering = false
+                reconnecting = false
+                failed = true
+            }
+        }
+    }
+
+    private func rebuildItem() {
+        rebuilding = true
+        reconnecting = true
+        isBuffering = true
+        stallSince = nil
+        let resume = player.currentTime()
+        let wasLive = isLive
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            let asset = AVURLAsset(url: self.url)
+            let item = AVPlayerItem(asset: asset)
+            item.preferredForwardBufferDuration = 20
+            item.automaticallyWaitsToMinimizeStalling = true
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+            self.player.replaceCurrentItem(with: item)
+            if !wasLive, resume.isValid, resume.seconds > 2 {
+                self.player.seek(to: resume)
+            }
+            self.player.play()
+            self.player.rate = self.rate
+            self.isPlaying = true
+            self.startedAt = Date()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self else { return }
+                self.rebuilding = false
+                self.reconnecting = false
+            }
         }
     }
 
@@ -245,21 +324,12 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    /// 断流先自己重连 3 次，实在不行才报失败
+    /// 断流先重建播放项重连 3 次，实在不行才报失败
     private func handleFailure() {
-        guard !failed else { return }
+        guard !failed, !rebuilding else { return }
         if retries < 3 {
             retries += 1
-            reconnecting = true
-            isBuffering = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
-                guard let self = self, self.reconnecting else { return }
-                self.reconnecting = false
-                self.failed = false
-                self.player.play()
-                self.player.rate = self.rate
-                self.isPlaying = true
-            }
+            rebuildItem()
         } else {
             reconnecting = false
             failed = true

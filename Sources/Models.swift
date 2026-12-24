@@ -43,6 +43,28 @@ final class AppStore: ObservableObject {
 
     init() {
         load()
+        seedIfNeeded()
+    }
+
+    // MARK: 内置频道
+
+    @discardableResult
+    func loadSeed() -> Int {
+        guard let url = Bundle.main.url(forResource: "seed", withExtension: "m3u"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
+        let items = PlaylistParser.parse(text, baseURL: url)
+        guard !items.isEmpty else { return 0 }
+        setPlaylist(items, name: "内置频道")
+        return items.count
+    }
+
+    private func seedIfNeeded() {
+        let flag = "vplayer.seeded.v1"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        if playlist.isEmpty {
+            _ = loadSeed()
+        }
     }
 
     // MARK: 历史

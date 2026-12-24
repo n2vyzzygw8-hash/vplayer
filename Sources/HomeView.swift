@@ -90,6 +90,10 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
+                        Button("恢复内置频道") {
+                            let n = store.loadSeed()
+                            status = n > 0 ? "已恢复内置频道（\(n) 个）" : "内置频道读取失败"
+                        }
                         Button("清空历史记录", role: .destructive) {
                             store.clearHistory()
                             status = "历史记录已清空"
